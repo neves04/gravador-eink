@@ -6,8 +6,20 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
-### Planned
-- Phase 5: Wi-Fi and automatic upload from the device to the backend.
+Phase 5: device ↔ server sync.
+
+### Added
+- Wi-Fi station brought up only for uploads; settings in NVS, set from the console
+  (`wifi`, `server`, `token`, `net`, `sync`).
+- Automatic upload of pending notes (oldest first, streamed, SHA-256): the audio is
+  deleted only when the server echoes the same checksum; failures back off from 15 s to
+  15 min; a recording pauses any upload in progress; BOOT long syncs now.
+- Device clock set from the backend (no internet needed), also right after a boot
+  without a valid time.
+- Screen shows the real Wi-Fi state, upload progress and the last sync error.
+
+### Fixed
+- `wifi` console command no longer triggers a connection before the password is saved.
 
 ## [0.4.0] - 2026-12-15
 

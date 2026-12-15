@@ -223,7 +223,6 @@ static int set_net(const char *key, const char *value, const char *label, bool s
     }
     if (secret || !value[0]) printf("%s %s\n", label, value[0] ? "saved" : "cleared");
     else printf("%s = %s\n", label, value);
-    sync_reload_config();
     return 0;
 }
 
@@ -233,8 +232,12 @@ static int cmd_wifi(int argc, char **argv)
         printf("usage: wifi <ssid> [password]   (quote names with spaces: wifi \"My Net\" pass)\n");
         return 1;
     }
-    if (set_net("ssid", argv[1], "Wi-Fi network", false)) return 1;
-    return set_net("pass", argc == 3 ? argv[2] : "", "Wi-Fi password", true);
+    // Both values are saved before the sync task re-reads them, so it never tries the
+    // new network with the old (or no) password.
+    int rc = set_net("ssid", argv[1], "Wi-Fi network", false) ||
+             set_net("pass", argc == 3 ? argv[2] : "", "Wi-Fi password", true);
+    sync_reload_config();
+    return rc;
 }
 
 static int cmd_server(int argc, char **argv)
@@ -243,7 +246,9 @@ static int cmd_server(int argc, char **argv)
         printf("usage: server http://<host>:<port>\n");
         return 1;
     }
-    return set_net("server", argv[1], "server", false);
+    int rc = set_net("server", argv[1], "server", false);
+    sync_reload_config();
+    return rc;
 }
 
 static int cmd_token(int argc, char **argv)
@@ -252,7 +257,9 @@ static int cmd_token(int argc, char **argv)
         printf("usage: token <DEVICE_TOKEN from the backend .env>\n");
         return 1;
     }
-    return set_net("token", argv[1], "token", true);
+    int rc = set_net("token", argv[1], "token", true);
+    sync_reload_config();
+    return rc;
 }
 
 static int cmd_net(int argc, char **argv)

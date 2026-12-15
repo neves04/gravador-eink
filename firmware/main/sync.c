@@ -142,7 +142,10 @@ static bool run(bool force)
         set_state(SYNC_OFF, force ? "Wi-Fi por configurar" : NULL);
         return true;
     }
-    if (recq_pending_count() == 0 && !force) return true;
+    if (recq_pending_count() == 0 && !force) {
+        set_state(SYNC_OFF, NULL);  // nothing to send: an old error no longer matters
+        return true;
+    }
     if (must_abort()) return false;
 
     set_state(SYNC_CONNECTING, NULL);
@@ -222,5 +225,8 @@ void sync_start(void)
 {
     netcfg_load(&s_cfg);
     ESP_LOGI(TAG, "network %s", netcfg_complete(&s_cfg) ? "configured" : "not configured");
+    // No valid clock at boot (RTC flag set, e.g. after flashing over USB): ask the
+    // server for the time right away instead of waiting for the next note.
+    if (!g_app.time_valid) s_force = true;
     xTaskCreatePinnedToCore(task, "sync", 6144, NULL, 3, &s_task, 0);
 }

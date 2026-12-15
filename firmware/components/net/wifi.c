@@ -64,8 +64,10 @@ esp_err_t wifi_up(const char *ssid, const char *pass, int timeout_ms)
         s_started = true;
     }
 
-    // A couple of attempts: the first association after start occasionally fails.
+    // A few attempts: an association right after a previous disconnect is sometimes
+    // rejected by the AP with an auth error, so only a repeated failure counts.
     TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+    int auth_failures = 0;
     for (int attempt = 0; attempt < 3; attempt++) {
         xEventGroupClearBits(s_ev, BIT_UP | BIT_FAIL);
         s_reason = 0;
@@ -82,13 +84,12 @@ esp_err_t wifi_up(const char *ssid, const char *pass, int timeout_ms)
         if (s_reason == WIFI_REASON_NO_AP_FOUND) { wifi_down(); return ESP_ERR_NOT_FOUND; }
         if (s_reason == WIFI_REASON_AUTH_FAIL || s_reason == WIFI_REASON_4WAY_HANDSHAKE_TIMEOUT ||
             s_reason == WIFI_REASON_HANDSHAKE_TIMEOUT) {
-            wifi_down();
-            return ESP_ERR_INVALID_RESPONSE;
+            auth_failures++;
         }
-        vTaskDelay(pdMS_TO_TICKS(1000));
+        vTaskDelay(pdMS_TO_TICKS(1000 + 1000 * attempt));
     }
     wifi_down();
-    return ESP_ERR_TIMEOUT;
+    return auth_failures >= 2 ? ESP_ERR_INVALID_RESPONSE : ESP_ERR_TIMEOUT;
 }
 
 void wifi_down(void)

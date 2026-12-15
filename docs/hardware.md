@@ -54,6 +54,10 @@ RB521S-30)**, so it keeps time on battery and is not affected by GPIO42.
    stays on across resets and deep sleep. The official RTC/SHTC3 examples also power the
    codec rail before using I2C. The cost is the codec's standby current in sleep; this
    will be measured in phase 7. RTC reads are also validated (BCD ranges) and retried.
+   Residual: after flashing over USB (the chip sits in the ROM download mode for several
+   seconds) the OS flag is still occasionally set. Plain resets and software resets (as
+   used by OTA) keep it clear. Since phase 5 the device also takes its clock from the
+   backend, and does so right after any boot without a valid time.
 
 ## Bring-up results (2026-12-15)
 

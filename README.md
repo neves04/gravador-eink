@@ -92,7 +92,7 @@ tools/esptool.sh -p /dev/ttyACM0 flash_id       # check flash size
 |---|---|
 | **PWR** short | record / stop |
 | **BOOT** short | next screen (home → tasks → help) |
-| **BOOT** long (1.5 s) | sync now (phase 5) |
+| **BOOT** long (1.5 s) | sync now |
 | **PWR** very long (5 s) | sleep (on battery: power off). Ignored while recording. |
 | **PWR + BOOT** 10 s | factory reset (phase 7) |
 
@@ -103,7 +103,27 @@ download mode.
 
 `help`, `time [YYYY-MM-DD HH:MM:SS]` (Lisbon local time; the RTC stores UTC), `i2c`,
 `sensors`, `rec [s]`, `stop`, `play`, `list`, `gain [dB]` (mic gain, default 30),
-`volume [0-100]`, `wav`, `del <id>` / `del all yes` (deletes recordings that were not uploaded), `reboot`.
+`volume [0-100]`, `wav`, `del <id>` / `del all yes` (deletes recordings that were not uploaded), `reboot`,
+and for the network: `wifi <ssid> [password]` (quote names with spaces), `server http://<host>:<port>`,
+`token <token>`, `net` (settings and sync state; secrets are never printed), `sync`.
+
+### Connecting to the backend
+
+Once per device, on the serial console:
+
+```
+wifi "My network" my-password      # 2.4 GHz networks only
+server http://192.168.1.10:8000    # where the backend runs
+token <DEVICE_TOKEN from the backend .env>
+net
+```
+
+From then on the device uploads by itself: after each recording, every 15 minutes while
+notes are pending, and on **BOOT** long. Wi-Fi is switched on only for the upload. A note
+is deleted from the device only when the server answers with the same SHA-256; until then
+it stays queued and is retried with backoff (15 s up to 15 min). Starting a recording
+pauses any upload in progress. The device also takes its clock from the backend, so it
+needs no internet access.
 
 To copy the latest recording to your PC (with the monitor closed):
 
@@ -131,7 +151,7 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 | 2. ES8311 audio (record, play, WAV export) | ✅ tested on hardware |
 | 3. Persistent recording (microSD/flash), queue, UI | ✅ tested on hardware |
 | 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | ✅ deployed and tested on the server |
-| 5. Device ↔ server sync | to do |
+| 5. Device ↔ server sync | 🚧 implemented, tested over the console; button/screen test pending |
 | 6. Ollama enrichment, Markdown export, full dashboard | to do |
 | 7. Power management, Wi-Fi setup portal, OTA | OTA partitions already in place |
 
