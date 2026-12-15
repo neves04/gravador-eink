@@ -15,3 +15,6 @@ backend/data/
 .idea/
 firmware/memo-*.wav
 firmware/.wav_dump.tmp
+
+# local context with private addresses (never commit)
+CLAUDE.local.md

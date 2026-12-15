@@ -4,8 +4,10 @@ A pocket voice-note recorder with an e-ink screen and **100% local AI**.
 
 Press a button, talk, press again to stop. The device stores the audio and, whenever
 Wi-Fi is available, uploads it to a server on your own network. The server transcribes it
-with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and generates a title,
-summary, action items and tags with [Ollama](https://ollama.com). The device screen shows
+with a [Whisper](https://github.com/openai/whisper) server speaking the
+[Wyoming protocol](https://github.com/OHF-Voice/wyoming) and generates a title, summary,
+action items and tags with an [Ollama](https://ollama.com) server. Both run on your own
+network; the backend only connects to them. The device screen shows
 status, the latest note and pending tasks.
 
 No cloud, no API keys, no telemetry. Audio never leaves your network.
@@ -18,10 +20,13 @@ No cloud, no API keys, no telemetry. Audio never leaves your network.
 ```
 ┌──────────────── ESP32-S3 (firmware/) ────────────────┐        ┌────── server (backend/) ────────┐
 │ buttons → 16 kHz mono WAV → microSD or internal flash│  HTTP  │ FastAPI + SQLite                │
-│ persistent queue, checksummed upload with retries  ──────────▶│ queue → faster-whisper → Ollama │
+│ persistent queue, checksummed upload with retries  ──────────▶│ queue → Whisper* → Ollama*      │
 │ e-ink: clock, battery, pending notes, tasks        ◀──────────│ web dashboard + Markdown export │
 └──────────────────────────────────────────────────────┘  LAN   └─────────────────────────────────┘
 ```
+
+\* External services on the LAN: a Wyoming Whisper server (e.g. `wyoming-faster-whisper`)
+and an Ollama server. The backend container has no models and needs no GPU.
 
 **Record first, sync later.** Recording never depends on Wi-Fi, the server or the LLM.
 A note is only deleted from the device after the server confirms it received it intact.
@@ -33,7 +38,7 @@ A note is only deleted from the device after the server confirms it received it 
 | [Waveshare ESP32-S3-ePaper-1.54](https://docs.waveshare.com/ESP32-S3-ePaper-1.54) **V2** (non-touch) | ESP32-S3 with 8 MB flash + 8 MB PSRAM, 200×200 e-paper, ES8311 codec with mic and speaker, RTC, microSD slot |
 | microSD (optional) | FAT32. Without a card, notes go to internal flash (~90 s) |
 | 3.7 V LiPo (optional) | MX1.25 connector; runs from USB-C without a battery |
-| Server | any machine with Docker on the LAN; GPU optional for Whisper |
+| Server | any machine with Docker on the LAN for the backend, plus reachable Wyoming Whisper and Ollama servers (these need the GPU) |
 
 The pinout was checked against Waveshare's official V2 examples. Differences from the
 published docs are listed in [docs/hardware.md](docs/hardware.md).
@@ -124,8 +129,8 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 |---|---|
 | 1. Bring-up (display, RTC, sensor, buttons, battery, sleep) | ✅ tested on hardware |
 | 2. ES8311 audio (record, play, WAV export) | ✅ tested on hardware |
-| 3. Persistent recording (microSD/flash), queue, UI | 🚧 implemented; hardware tests in progress |
-| 4. Minimal backend (FastAPI, faster-whisper, device simulator) | to do |
+| 3. Persistent recording (microSD/flash), queue, UI | ✅ tested on hardware |
+| 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | to do |
 | 5. Device ↔ server sync | to do |
 | 6. Ollama enrichment, Markdown export, full dashboard | to do |
 | 7. Power management, Wi-Fi setup portal, OTA | OTA partitions already in place |
