@@ -246,6 +246,22 @@ esp_err_t recq_save(const rec_meta_t *m)
     return err;
 }
 
+esp_err_t recq_delete(const rec_meta_t *m)
+{
+    char w[64], t[64];
+    path_of(m, "wav", w, sizeof(w));
+    path_of(m, "meta", t, sizeof(t));
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    // Meta first: a crash in between leaves a WAV without meta, which recovery
+    // re-queues instead of silently losing it.
+    int r1 = unlink(t);
+    int r2 = unlink(w);
+    xSemaphoreGive(s_lock);
+    recount();
+    ESP_LOGI(TAG, "deleted %s", m->id);
+    return (r1 == 0 || r2 == 0) ? ESP_OK : ESP_ERR_NOT_FOUND;
+}
+
 typedef struct {
     rec_meta_t best;
     bool found;

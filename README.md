@@ -98,7 +98,7 @@ download mode.
 
 `help`, `time [YYYY-MM-DD HH:MM:SS]` (Lisbon local time; the RTC stores UTC), `i2c`,
 `sensors`, `rec [s]`, `stop`, `play`, `list`, `gain [dB]` (mic gain, default 30),
-`volume [0-100]`, `wav`, `reboot`.
+`volume [0-100]`, `wav`, `del <id>` / `del all yes` (deletes recordings that were not uploaded), `reboot`.
 
 To copy the latest recording to your PC (with the monitor closed):
 

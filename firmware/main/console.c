@@ -211,6 +211,46 @@ static int cmd_list(int argc, char **argv)
     return 0;
 }
 
+typedef struct {
+    const char *id;
+    rec_meta_t list[32];
+    int n;
+} del_ctx_t;
+
+static bool del_cb(const rec_meta_t *m, void *arg)
+{
+    del_ctx_t *c = arg;
+    if ((!c->id || !strcmp(c->id, m->id)) && c->n < 32) c->list[c->n++] = *m;
+    return true;
+}
+
+// Development helper: deletes recordings that were never uploaded. Requires the
+// exact ID, or "all" followed by "yes", so it cannot be triggered by accident.
+static int cmd_del(int argc, char **argv)
+{
+    bool all = argc >= 2 && !strcmp(argv[1], "all");
+    if (argc < 2 || (all && (argc != 3 || strcmp(argv[2], "yes")))) {
+        printf("usage: del <id> | del all yes   (deletes recordings that were NOT uploaded)\n");
+        return 1;
+    }
+    if (recorder_state() != RECORDER_IDLE) {
+        printf("busy: stop recording/playback first\n");
+        return 1;
+    }
+    static del_ctx_t c;
+    c.id = all ? NULL : argv[1];
+    c.n = 0;
+    recq_foreach(del_cb, &c);
+    if (!c.n) {
+        printf("no such recording\n");
+        return 1;
+    }
+    for (int i = 0; i < c.n; i++) recq_delete(&c.list[i]);
+    printf("deleted %d recording(s); ~%.0f s now fit\n", c.n, recorder_remaining_s());
+    g_app.redraw = true;
+    return 0;
+}
+
 static int cmd_reboot(int argc, char **argv)
 {
     esp_restart();
@@ -239,6 +279,7 @@ void console_start(void)
         { .command = "volume", .help = "Speaker volume: volume [0-100]", .func = cmd_volume },
         { .command = "list", .help = "List recordings and their state", .func = cmd_list },
         { .command = "wav", .help = "Send the latest recording (use tools/wav_dump.py)", .func = cmd_wav },
+        { .command = "del", .help = "Delete recordings: del <id> | del all yes", .func = cmd_del },
         { .command = "reboot", .help = "Reboot the device", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) esp_console_cmd_register(&cmds[i]);

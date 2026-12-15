@@ -33,6 +33,8 @@ esp_err_t recq_init(void);
 // Creates a new recording (state REC_RECORDING) in the given directory.
 esp_err_t recq_create(const char *dir, int64_t started_utc, rec_meta_t *out);
 esp_err_t recq_save(const rec_meta_t *m);
+// Deletes a recording (WAV + meta). Normally only after the backend confirmed it.
+esp_err_t recq_delete(const rec_meta_t *m);
 void recq_wav_path(const rec_meta_t *m, char *buf, size_t len);
 // Number of recordings not yet confirmed (PENDING + SENT), across all directories.
 int recq_pending_count(void);
