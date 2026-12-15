@@ -124,7 +124,7 @@ def main():
             if rec["status"] in ("transcribed", "done", "error"):
                 break
             time.sleep(2)
-        print(f"  {rec['status']} ({rec.get('language')}): {rec.get('transcript') or rec.get('error')}")
+        print(f"  {rec['status']}: {rec.get('transcript') or rec.get('error')}")
 
 
 if __name__ == "__main__":
