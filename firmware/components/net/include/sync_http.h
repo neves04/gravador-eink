@@ -16,6 +16,12 @@ typedef struct {
 // GET /api/v1/status: checks the token and returns the server's clock.
 esp_err_t sync_get_status(const char *server, const char *token, sync_resp_t *out);
 
+// GET /api/v1/tasks: open tasks of the summarised notes, newest first. Writes one line
+// per task to 'out' as "text\towner\tdue\n" (owner/due may be empty), with characters
+// outside Latin-1 replaced (the display fonts only have Latin-1). *count = tasks written.
+esp_err_t sync_get_tasks(const char *server, const char *token, int limit,
+                         char *out, size_t out_len, int *count, int *http_status);
+
 // Called between chunks; returning true aborts the upload (e.g. a recording started).
 typedef bool (*sync_abort_fn)(void);
 

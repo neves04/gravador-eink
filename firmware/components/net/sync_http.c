@@ -82,6 +82,93 @@ esp_err_t sync_get_status(const char *server, const char *token, sync_resp_t *ou
     return err;
 }
 
+// Copies UTF-8 text, dropping tabs/newlines and mapping common typographic characters
+// to Latin-1 equivalents; anything else outside Latin-1 becomes '?'.
+static size_t clean_copy(char *dst, size_t cap, const char *src)
+{
+    static const struct { const char *from, *to; } map[] = {
+        { "\u2014", "-" }, { "\u2013", "-" }, { "\u2026", "..." }, { "\u201c", "\"" },
+        { "\u201d", "\"" }, { "\u2018", "'" }, { "\u2019", "'" }, { "\u00a0", " " },
+    };
+    size_t n = 0;
+    while (*src && n + 4 < cap) {
+        const unsigned char c = *src;
+        bool done = false;
+        for (size_t i = 0; i < sizeof(map) / sizeof(map[0]) && !done; i++) {
+            size_t l = strlen(map[i].from);
+            if (!strncmp(src, map[i].from, l)) {
+                for (const char *t = map[i].to; *t && n + 4 < cap; t++) dst[n++] = *t;
+                src += l;
+                done = true;
+            }
+        }
+        if (done) continue;
+        if (c == '\t' || c == '\n' || c == '\r') { dst[n++] = ' '; src++; }
+        else if (c < 0x80) { dst[n++] = c; src++; }
+        else if ((c & 0xE0) == 0xC0 && (src[1] & 0xC0) == 0x80) {
+            if (c <= 0xC3) { dst[n++] = src[0]; dst[n++] = src[1]; }  // U+0080..U+00FF
+            else dst[n++] = '?';
+            src += 2;
+        } else {  // 3/4-byte sequence or invalid byte
+            dst[n++] = '?';
+            src++;
+            while ((*src & 0xC0) == 0x80) src++;
+        }
+    }
+    dst[n] = 0;
+    return n;
+}
+
+esp_err_t sync_get_tasks(const char *server, const char *token, int limit,
+                         char *out, size_t out_len, int *count, int *http_status)
+{
+    *count = 0;
+    *http_status = 0;
+    out[0] = 0;
+    char url[176];
+    snprintf(url, sizeof(url), "%s/api/v1/tasks?limit=%d", server, limit);
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = TIMEOUT_MS };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return ESP_ERR_NO_MEM;
+    auth_header(c, token);
+    const int cap = 16384;
+    char *body = malloc(cap);
+    esp_err_t err = body ? esp_http_client_open(c, 0) : ESP_ERR_NO_MEM;
+    if (err == ESP_OK && esp_http_client_fetch_headers(c) < 0) err = ESP_FAIL;
+    if (err == ESP_OK) {
+        *http_status = esp_http_client_get_status_code(c);
+        int len = 0, r;
+        while (len < cap - 1 && (r = esp_http_client_read(c, body + len, cap - 1 - len)) > 0) len += r;
+        body[len] = 0;
+        cJSON *j = *http_status == 200 ? cJSON_Parse(body) : NULL;
+        if (*http_status == 200 && !cJSON_IsArray(j)) err = ESP_ERR_INVALID_RESPONSE;
+        size_t used = 0;
+        const cJSON *t;
+        cJSON_ArrayForEach(t, j) {
+            const char *f[3] = { "text", "owner", "due" };
+            char line[400];
+            size_t n = 0;
+            for (int i = 0; i < 3; i++) {
+                const cJSON *v = cJSON_GetObjectItem(t, f[i]);
+                if (cJSON_IsString(v)) n += clean_copy(line + n, sizeof(line) - n - 3, v->valuestring);
+                // A deduced owner is marked with '?' (the screen has no room for "provável").
+                if (i == 1 && cJSON_IsString(v) && cJSON_IsTrue(cJSON_GetObjectItem(t, "owner_inferred")))
+                    line[n++] = '?';
+                line[n++] = i < 2 ? '\t' : '\n';
+            }
+            line[n] = 0;
+            if (used + n + 1 > out_len) break;
+            memcpy(out + used, line, n + 1);
+            used += n;
+            (*count)++;
+        }
+        cJSON_Delete(j);
+    }
+    free(body);
+    esp_http_client_cleanup(c);
+    return err;
+}
+
 esp_err_t sync_put_recording(const char *server, const char *token, const char *id,
                              const char *path, const char *sha_hex, int64_t recorded_at,
                              const char *device_id, sync_abort_fn abort_fn, sync_resp_t *out)

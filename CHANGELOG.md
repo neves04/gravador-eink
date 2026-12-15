@@ -6,6 +6,26 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+Phase 6: summaries, Markdown export, dashboard.
+
+### Added
+- Backend: Ollama step after transcription (JSON Schema output validated with Pydantic,
+  one retry): title, kind (note, meeting, call…), summary, participants, key points,
+  decisions, tasks with owner and due date, open questions, tags.
+- Long transcripts (meetings over ~45 min) summarised in parts and merged.
+- Speakers and task owners deduced from the content, marked as probable; names that do
+  not occur in the transcript are dropped.
+- Markdown export, one file per note (`data/notes/YYYY/MM/`), with front matter.
+- Dashboard with its own password (`DASHBOARD_PASSWORD`): search, filters, note page
+  with audio, tasks page, redo transcript/summary, delete.
+- API: `DELETE /api/v1/recordings/{id}`, `GET /api/v1/tasks`,
+  `POST /api/v1/tasks/{id}/done`, `retry?stage=summary`.
+- Device: tasks screen with the open tasks, fetched at each sync and kept on flash.
+- Simulator `--wait` prints the summary and tasks.
+
+### Changed
+- New settings: `DASHBOARD_PASSWORD`, `TIMEZONE`, `NOTES_DIR`, `OLLAMA_TIMEOUT_S`.
+
 ## [0.5.0] - 2026-12-15
 
 Phase 5: device ↔ server sync.

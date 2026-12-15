@@ -1,29 +1,54 @@
 """Background queue. One worker thread, one note at a time (the Whisper/Ollama GPU
-is shared with other services). A failed note goes back to the queue with an
-increasing delay and is never dropped, except for errors a retry cannot fix."""
+is shared with other services). Two stages:
+
+    queued --Whisper--> transcribed --Ollama--> done
+
+The transcript is stored before Ollama is called, so a note is never transcribed
+twice. A failed stage goes back to its queue with an increasing delay and is never
+dropped, except for errors a retry cannot fix."""
+import json
 import logging
 import threading
 from typing import Protocol
 
+from . import markdown
 from .config import Settings
 from .db import DB, now
+from .llm import InvalidAnswer, Note
 from .whisper_client import AudioFormatError
 
 log = logging.getLogger("worker")
 BACKOFF_S = (60, 120, 300, 900, 1800, 3600)  # then hourly
+MAX_INVALID_ANSWERS = 3
+WEEKDAYS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
+            "sábado", "domingo")  # summarising stops (status error) after this many bad answers
 
 
 class Transcriber(Protocol):
     def transcribe(self, wav_path: str) -> str: ...
 
 
+class Summarizer(Protocol):
+    def summarize(self, transcript: str, context: str = "") -> Note: ...
+
+
 def backoff(attempts: int) -> int:
     return BACKOFF_S[min(attempts, len(BACKOFF_S)) - 1] if attempts > 0 else 0
 
 
+def note_context(rec: dict, s: Settings) -> str:
+    when = markdown.local_time(rec, s.timezone)
+    dur = round(rec.get("duration_s") or 0)
+    day = WEEKDAYS[when.weekday()]  # not %A: the container has no pt_PT locale
+    return (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
+            if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+
+
 class Worker:
-    def __init__(self, db: DB, s: Settings, transcriber: Transcriber):
-        self.db, self.s, self.t = db, s, transcriber
+    def __init__(self, db: DB, s: Settings, transcriber: Transcriber,
+                 summarizer: Summarizer | None = None):
+        self.db, self.s, self.t, self.llm = db, s, transcriber, summarizer
+        self.stages = ("queued", "transcribed") if summarizer else ("queued",)
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="worker", daemon=True)
@@ -42,11 +67,39 @@ class Worker:
     def notify(self):
         self._wake.set()
 
+    def export(self, rec_id: str):
+        """(Re)writes the Markdown file of a note. Never fails the pipeline."""
+        rec = self.db.get(rec_id)
+        if not rec:
+            return
+        try:
+            done = {t["text"] for t in self.db.tasks(open_only=False, rec_id=rec_id) if t["done"]}
+            rel = markdown.write(self.s.notes_dir, rec, self.s.timezone, done)
+            if rel != rec.get("md_path"):
+                self.db.update(rec_id, md_path=rel)
+        except Exception as e:  # noqa: BLE001
+            log.error("markdown export of %s failed: %s", rec_id, e)
+
+    def _retry_later(self, rec: dict, stage: str, e: Exception):
+        delay = backoff(rec["attempts"])
+        log.warning("%s of %s failed (%s: %s); retrying in %d s",
+                    "transcription" if stage == "queued" else "summary",
+                    rec["id"], type(e).__name__, e, delay)
+        self.db.update(rec["id"], status=stage, next_attempt_at=now() + delay,
+                       error=f"{type(e).__name__}: {e}"[:500])
+
     def run_once(self) -> bool:
-        """Processes one due recording. Returns False if nothing was due."""
-        rec = self.db.claim_next()
+        """Processes one due stage of one recording. Returns False if nothing was due."""
+        rec = self.db.claim_next(self.stages)
         if not rec:
             return False
+        if rec["status"] == "transcribing":
+            self._transcribe(rec)
+        else:
+            self._summarize(rec)
+        return True
+
+    def _transcribe(self, rec: dict):
         path = self.s.audio_dir / f"{rec['id']}.wav"
         log.info("transcribing %s (%.0f s, attempt %d)", rec["id"], rec["duration_s"] or 0, rec["attempts"])
         try:
@@ -54,24 +107,52 @@ class Worker:
         except (AudioFormatError, FileNotFoundError) as e:
             log.error("cannot transcribe %s: %s", rec["id"], e)
             self.db.update(rec["id"], status="error", error=f"{type(e).__name__}: {e}"[:500])
-            return True
+            return
         except Exception as e:  # noqa: BLE001 - server down, timeout, ...: try again later
-            delay = backoff(rec["attempts"])
-            log.warning("transcription of %s failed (%s: %s); retrying in %d s",
-                        rec["id"], type(e).__name__, e, delay)
-            self.db.update(rec["id"], status="queued", next_attempt_at=now() + delay,
-                           error=f"{type(e).__name__}: {e}"[:500])
-            return True
-        # Stored before any later step (Ollama, phase 6), so a note is never transcribed twice.
-        self.db.update(rec["id"], status="transcribed", transcript=text, error=None, transcribed_at=now())
+            self._retry_later(rec, "queued", e)
+            return
+        # Stored before Ollama is involved: a note is never transcribed twice.
+        self.db.update(rec["id"], status="transcribed", transcript=text, error=None,
+                       transcribed_at=now(), attempts=0, next_attempt_at=0)
         log.info("transcribed %s: %d characters", rec["id"], len(text))
-        return True
+        self.export(rec["id"])
+
+    def _summarize(self, rec: dict):
+        log.info("summarising %s (%d characters, attempt %d)", rec["id"],
+                 len(rec["transcript"] or ""), rec["attempts"])
+        try:
+            note = self.llm.summarize(rec["transcript"] or "", note_context(rec, self.s))
+        except InvalidAnswer as e:
+            if rec["attempts"] >= MAX_INVALID_ANSWERS:
+                log.error("giving up summarising %s: %s", rec["id"], e)
+                self.db.update(rec["id"], status="error", error=f"InvalidAnswer: {e}"[:500])
+                return
+            self._retry_later(rec, "transcribed", e)
+            return
+        except Exception as e:  # noqa: BLE001 - Ollama down, timeout, ...
+            self._retry_later(rec, "transcribed", e)
+            return
+        self.db.update(rec["id"], status="done", title=note.title, kind=note.kind,
+                       note_json=note.model_dump_json(), summarized_at=now(), error=None,
+                       attempts=0, next_attempt_at=0)
+        self.db.replace_tasks(rec["id"], [t.model_dump() for t in note.tasks])
+        log.info("summarised %s: %r, %d task(s)", rec["id"], note.title, len(note.tasks))
+        self.export(rec["id"])
 
     def _run(self):
         while not self._stop.is_set():
-            if self.run_once():
+            try:
+                if self.run_once():
+                    continue
+            except Exception:  # noqa: BLE001 - e.g. database locked: keep the thread alive
+                log.exception("worker error")
+                self._wake.wait(timeout=30)
                 continue
-            due = self.db.next_due()
+            due = self.db.next_due(self.stages)
             wait = 300 if due is None else max(1, min(300, due - now()))
             self._wake.wait(timeout=wait)
             self._wake.clear()
+
+
+def note_of(rec: dict) -> dict | None:
+    return json.loads(rec["note_json"]) if rec.get("note_json") else None

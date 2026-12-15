@@ -6,14 +6,16 @@ Press a button, talk, press again to stop. The device stores the audio and, when
 Wi-Fi is available, uploads it to a server on your own network. The server transcribes it
 with a [Whisper](https://github.com/openai/whisper) server speaking the
 [Wyoming protocol](https://github.com/OHF-Voice/wyoming) and generates a title, summary,
-action items and tags with an [Ollama](https://ollama.com) server. Both run on your own
+decisions, action items and tags with an [Ollama](https://ollama.com) server, also for
+meetings and calls (long recordings are summarised in parts). Both run on your own
 network; the backend only connects to them. The device screen shows
 status, the latest note and pending tasks.
 
 No cloud, no API keys, no telemetry. Audio never leaves your network.
 
-> **Status:** work in progress, built in phases. The firmware records, stores and
-> recovers notes; the backend starts in phase 4. See [Status](#status).
+> **Status:** work in progress, built in phases. Recording, upload, transcription,
+> summaries, Markdown export and the dashboard work; power management, a Wi-Fi setup
+> portal and OTA updates come next. See [Status](#status).
 >
 > The device UI is in European Portuguese (pt-PT); code and docs are in English.
 
@@ -91,7 +93,7 @@ tools/esptool.sh -p /dev/ttyACM0 flash_id       # check flash size
 | Gesture | Action |
 |---|---|
 | **PWR** short | record / stop |
-| **BOOT** short | next screen (home → tasks → help) |
+| **BOOT** short | next screen (home → tasks → help). The tasks screen lists the open tasks from your notes, fetched at each sync; an owner followed by `?` was deduced, not said |
 | **BOOT** long (1.5 s) | sync now |
 | **PWR** very long (5 s) | sleep (on battery: power off). Ignored while recording. |
 | **PWR + BOOT** 10 s | factory reset (phase 7) |
@@ -152,7 +154,7 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 | 3. Persistent recording (microSD/flash), queue, UI | ✅ tested on hardware |
 | 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | ✅ deployed and tested on the server |
 | 5. Device ↔ server sync | ✅ tested on hardware |
-| 6. Ollama enrichment, Markdown export, full dashboard | to do |
+| 6. Ollama enrichment, Markdown export, full dashboard | 🚧 implemented and tested against the real servers; deployment pending |
 | 7. Power management, Wi-Fi setup portal, OTA | OTA partitions already in place |
 
 Partitions (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2.5 MB each, `storage` FAT 2.9 MB.
