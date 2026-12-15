@@ -1,0 +1,141 @@
+#include "sync_http.h"
+
+#include <inttypes.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include "cJSON.h"
+#include "esp_http_client.h"
+#include "esp_log.h"
+#include "mbedtls/sha256.h"
+
+static const char *TAG = "http";
+#define CHUNK 8192
+#define TIMEOUT_MS 30000
+
+esp_err_t sha256_file(const char *path, char hex[65])
+{
+    FILE *f = fopen(path, "rb");
+    if (!f) return ESP_ERR_NOT_FOUND;
+    uint8_t *buf = malloc(CHUNK);
+    if (!buf) { fclose(f); return ESP_ERR_NO_MEM; }
+    mbedtls_sha256_context ctx;
+    mbedtls_sha256_init(&ctx);
+    mbedtls_sha256_starts(&ctx, 0);
+    size_t n;
+    while ((n = fread(buf, 1, CHUNK, f)) > 0) mbedtls_sha256_update(&ctx, buf, n);
+    bool ok = !ferror(f);
+    uint8_t d[32];
+    mbedtls_sha256_finish(&ctx, d);
+    mbedtls_sha256_free(&ctx);
+    free(buf);
+    fclose(f);
+    if (!ok) return ESP_FAIL;
+    for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", d[i]);
+    return ESP_OK;
+}
+
+static void auth_header(esp_http_client_handle_t c, const char *token)
+{
+    char v[112];
+    snprintf(v, sizeof(v), "Bearer %s", token);
+    esp_http_client_set_header(c, "Authorization", v);
+}
+
+// Reads a small JSON answer and pulls out the fields we use.
+static void read_answer(esp_http_client_handle_t c, sync_resp_t *out)
+{
+    char body[768];
+    int len = 0, r;
+    while (len < (int)sizeof(body) - 1 &&
+           (r = esp_http_client_read(c, body + len, sizeof(body) - 1 - len)) > 0) len += r;
+    body[len] = 0;
+    cJSON *j = cJSON_Parse(body);
+    if (!j) return;
+    const cJSON *sha = cJSON_GetObjectItem(j, "sha256");
+    if (cJSON_IsString(sha) && strlen(sha->valuestring) == 64) {
+        snprintf(out->sha256, sizeof(out->sha256), "%s", sha->valuestring);
+    }
+    const cJSON *t = cJSON_GetObjectItem(j, "time");
+    if (cJSON_IsNumber(t)) out->server_time = (int64_t)t->valuedouble;
+    cJSON_Delete(j);
+}
+
+esp_err_t sync_get_status(const char *server, const char *token, sync_resp_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    char url[160];
+    snprintf(url, sizeof(url), "%s/api/v1/status", server);
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = TIMEOUT_MS };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return ESP_ERR_NO_MEM;
+    auth_header(c, token);
+    esp_err_t err = esp_http_client_open(c, 0);
+    if (err == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
+        out->http_status = esp_http_client_get_status_code(c);
+        if (out->http_status == 200) read_answer(c, out);
+    } else if (err == ESP_OK) {
+        err = ESP_FAIL;
+    }
+    esp_http_client_cleanup(c);
+    return err;
+}
+
+esp_err_t sync_put_recording(const char *server, const char *token, const char *id,
+                             const char *path, const char *sha_hex, int64_t recorded_at,
+                             const char *device_id, sync_abort_fn abort_fn, sync_resp_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    struct stat st;
+    if (stat(path, &st) != 0) return ESP_ERR_NOT_FOUND;
+    FILE *f = fopen(path, "rb");
+    if (!f) return ESP_ERR_NOT_FOUND;
+    uint8_t *buf = malloc(CHUNK);
+    if (!buf) { fclose(f); return ESP_ERR_NO_MEM; }
+
+    char url[192], v[24];
+    snprintf(url, sizeof(url), "%s/api/v1/recordings/%s", server, id);
+    esp_http_client_config_t cfg = { .url = url, .method = HTTP_METHOD_PUT, .timeout_ms = TIMEOUT_MS };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    esp_err_t err = c ? ESP_OK : ESP_ERR_NO_MEM;
+    if (c) {
+        auth_header(c, token);
+        esp_http_client_set_header(c, "Content-Type", "audio/wav");
+        esp_http_client_set_header(c, "X-Content-SHA256", sha_hex);
+        esp_http_client_set_header(c, "X-Device-Id", device_id);
+        if (recorded_at > 0) {
+            snprintf(v, sizeof(v), "%" PRId64, recorded_at);
+            esp_http_client_set_header(c, "X-Recorded-At", v);
+        }
+        err = esp_http_client_open(c, st.st_size);
+    }
+    size_t sent = 0;
+    while (err == ESP_OK && sent < (size_t)st.st_size) {
+        if (abort_fn && abort_fn()) { err = ESP_ERR_INVALID_STATE; break; }
+        size_t n = fread(buf, 1, CHUNK, f);
+        if (n == 0) { err = ESP_FAIL; break; }  // file shrank or read error
+        for (size_t off = 0; off < n;) {
+            int w = esp_http_client_write(c, (const char *)buf + off, n - off);
+            if (w <= 0) { err = ESP_FAIL; break; }
+            off += w;
+        }
+        sent += n;
+    }
+    if (err == ESP_OK) {
+        if (esp_http_client_fetch_headers(c) < 0) {
+            err = ESP_FAIL;
+        } else {
+            out->http_status = esp_http_client_get_status_code(c);
+            read_answer(c, out);
+        }
+    }
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "upload of %s failed after %u of %ld bytes: %s", id, (unsigned)sent,
+                 (long)st.st_size, esp_err_to_name(err));
+    }
+    if (c) esp_http_client_cleanup(c);
+    free(buf);
+    fclose(f);
+    return err;
+}

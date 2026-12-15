@@ -1,0 +1,27 @@
+#pragma once
+// HTTP calls to the backend (see backend/README.md for the API).
+#include <stdbool.h>
+#include <stdint.h>
+#include "esp_err.h"
+
+// SHA-256 of a file as 64 lowercase hex characters (+ NUL).
+esp_err_t sha256_file(const char *path, char hex[65]);
+
+typedef struct {
+    int http_status;     // 0 if no HTTP response was received
+    char sha256[65];     // checksum the server computed (from the JSON answer)
+    int64_t server_time; // UTC epoch from GET /api/v1/status, 0 if unknown
+} sync_resp_t;
+
+// GET /api/v1/status: checks the token and returns the server's clock.
+esp_err_t sync_get_status(const char *server, const char *token, sync_resp_t *out);
+
+// Called between chunks; returning true aborts the upload (e.g. a recording started).
+typedef bool (*sync_abort_fn)(void);
+
+// PUT /api/v1/recordings/{id}, streaming the file. Returns ESP_OK when an HTTP answer
+// was received (check out->http_status), ESP_ERR_INVALID_STATE if aborted, or a
+// transport error.
+esp_err_t sync_put_recording(const char *server, const char *token, const char *id,
+                             const char *path, const char *sha_hex, int64_t recorded_at,
+                             const char *device_id, sync_abort_fn abort_fn, sync_resp_t *out);

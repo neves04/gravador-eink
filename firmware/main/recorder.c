@@ -207,7 +207,7 @@ static void play_task(void *arg)
 esp_err_t recorder_play_latest(void)
 {
     if (s_state != RECORDER_IDLE) return ESP_ERR_INVALID_STATE;
-    if (!recq_latest(&s_meta)) return ESP_ERR_NOT_FOUND;
+    if (!recq_latest(&s_meta, true)) return ESP_ERR_NOT_FOUND;
     esp_err_t err = audio_play_start();
     if (err != ESP_OK) return err;
     s_stop_play = false;

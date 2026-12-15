@@ -23,6 +23,7 @@
 #include "buttons.h"
 #include "epd.h"
 #include "recorder.h"
+#include "sync.h"
 #include "recq.h"
 #include "rtc_pcf85063.h"
 #include "shtc3.h"
@@ -55,6 +56,7 @@ void app_read_sensors(void)
 
 static void go_to_sleep(void)
 {
+    sync_stop();
     ui_sleep_screen();
     epd_sleep();
     // The codec rail stays on (and held) in deep sleep: see power_init().
@@ -150,6 +152,7 @@ void app_main(void)
     screen_t screen = SCREEN_HOME;
     ui_render(screen);
     console_start();
+    sync_start();
     xTaskCreatePinnedToCore(sd_poll_task, "sd_poll", 4096, NULL, 2, NULL, 0);
 
     int last_min = -1, sensor_s = 0;
@@ -173,7 +176,8 @@ void app_main(void)
                 else if (rs == RECORDER_IDLE) screen = (screen + 1) % SCREEN_COUNT;
             } else if (e.id == BTN_ID_BOOT && e.kind == BTN_LONG && rs == RECORDER_IDLE) {
                 screen = SCREEN_HOME;
-                ui_flash_message("Wi-Fi: Fase 5");
+                ui_flash_message(sync_configured() ? "A sincronizar..." : "Wi-Fi por configurar");
+                sync_kick(true);
             } else if (e.id == BTN_ID_PWR && e.kind == BTN_VERY_LONG && rs == RECORDER_IDLE) {
                 go_to_sleep();
             } else if (e.id == BTN_ID_BOTH && e.kind == BTN_VERY_LONG && rs == RECORDER_IDLE) {
@@ -193,7 +197,11 @@ void app_main(void)
             shown = rs;
             continue;
         }
-        if (shown != RECORDER_IDLE) { shown = RECORDER_IDLE; dirty = true; }
+        if (shown != RECORDER_IDLE) {  // a recording/playback just ended
+            if (shown == RECORDER_RECORDING || shown == RECORDER_FINISHING) sync_kick(false);
+            shown = RECORDER_IDLE;
+            dirty = true;
+        }
         if (++sensor_s >= SENSOR_PERIOD_S) {
             sensor_s = 0;
             app_read_sensors();
