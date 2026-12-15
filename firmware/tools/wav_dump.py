@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Puxa a última gravação da placa pela porta série e guarda-a como WAV.
+"""Pulls the latest recording from the board over the serial port and saves it as WAV.
 
-Uso: tools/wav_dump.py [-p /dev/ttyACM0] [-o ficheiro.wav]
-Fecha o monitor antes (a porta só pode ter um leitor). Só biblioteca padrão.
+Usage: tools/wav_dump.py [-p /dev/ttyACM0] [-o file.wav]
+Close the monitor first (the port can only have one reader). Standard library only.
 """
 import argparse
 import base64
@@ -20,14 +20,14 @@ import time
 import tty
 import zlib
 
-BEGIN = re.compile(rb"=====WAV-INICIO (\d+) ([0-9a-f]{8})=====")
-END = b"=====WAV-FIM====="
+BEGIN = re.compile(rb"=====WAV-BEGIN (\d+) ([0-9a-f]{8})=====")
+END = b"=====WAV-END====="
 IDF_IMAGE = os.environ.get("IDF_IMAGE", "espressif/idf:v5.5.1")
 B64 = re.compile(rb"^[A-Za-z0-9+/=]+$")
 
 
 def read_until(fd, marker, timeout, buf=b""):
-    """Lê até 'marker' aparecer; 'timeout' conta só tempo sem dados."""
+    """Reads until 'marker' shows up; 'timeout' only counts time without data."""
     last = time.monotonic()
     while marker not in buf:
         r, _, _ = select.select([fd], [], [], 0.5)
@@ -38,7 +38,7 @@ def read_until(fd, marker, timeout, buf=b""):
                 last = time.monotonic()
         if time.monotonic() - last > timeout:
             tail = buf[-400:].decode("utf-8", "replace")
-            sys.exit(f"Sem resposta da placa há {timeout} s. Últimos dados recebidos:\n{tail!r}")
+            sys.exit(f"No answer from the board for {timeout} s. Last data received:\n{tail!r}")
     return buf
 
 
@@ -54,11 +54,11 @@ def main():
     except FileNotFoundError:
         busy = False
     if busy:
-        sys.exit("Há um monitor aberto nessa porta: fecha-o primeiro (Ctrl+X ou docker stop).")
+        sys.exit("A monitor is open on that port: close it first (Ctrl+X or docker stop).")
 
     if not os.access(a.port, os.R_OK | os.W_OK) and not os.path.exists("/.dockerenv"):
-        # Sem o grupo uucp nesta sessão: corre o mesmo script no contentor do IDF.
-        print("Sem permissão direta na porta; a usar Docker...", file=sys.stderr)
+        # No direct access to the port (missing uucp/dialout group): rerun this script in the IDF container.
+        print("No direct permission on the port; using Docker...", file=sys.stderr)
         here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
         out = os.path.abspath(a.out or datetime.datetime.now().strftime("memo-%Y%m%d-%H%M%S.wav"))
         tmp = ".wav_dump.tmp"
@@ -68,7 +68,7 @@ def main():
                "python3", "tools/wav_dump.py", "-p", a.port, "-o", tmp, "--quiet"]
         res = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
         rc = res.returncode
-        # O entrypoint da imagem IDF escreve um banner no stderr; mostra só o resto.
+        # The IDF image entrypoint prints a banner on stderr; show only the rest.
         banner = re.compile(r"^(\*|Checking|Python \d|\"python3\"|Activating|Setting IDF|Done!|Go to the|\s*idf\.py build|\s*$)")
         for line in res.stderr.splitlines():
             if not banner.match(line):
@@ -84,23 +84,23 @@ def main():
         termios.tcflush(fd, termios.TCIFLUSH)
         os.write(fd, b"\r\nwav\r\n")
         buf = read_until(fd, b"=====WAV-", 10)
-        if b"sem grava" in buf and not BEGIN.search(buf):
-            sys.exit("A placa diz que não tem gravação (grava primeiro com PWR).")
+        if b"WAV-NONE" in buf and not BEGIN.search(buf):
+            sys.exit("The board has no recording (record one first with PWR).")
         buf = read_until(fd, END, 10, buf)
     finally:
         os.close(fd)
 
     m = BEGIN.search(buf)
     if not m:
-        sys.exit("Não encontrei o início do WAV na resposta.")
+        sys.exit("WAV start marker not found in the reply.")
     size, crc = int(m.group(1)), int(m.group(2), 16)
     body = buf[m.end():buf.index(END, m.end())]
     data = base64.b64decode(b"".join(l.strip() for l in body.splitlines() if B64.match(l.strip())))
 
     if len(data) != size:
-        sys.exit(f"Tamanho errado: recebi {len(data)} bytes, esperava {size}.")
+        sys.exit(f"Wrong size: got {len(data)} bytes, expected {size}.")
     if zlib.crc32(data) != crc:
-        print("AVISO: CRC não confere (o ficheiro pode ter erros).", file=sys.stderr)
+        print("WARNING: CRC mismatch (the file may be corrupted).", file=sys.stderr)
 
     out = a.out or datetime.datetime.now().strftime("memo-%Y%m%d-%H%M%S.wav")
     with open(out, "wb") as f:
@@ -119,9 +119,9 @@ def print_summary(path):
     rms = math.sqrt(sum(v * v for v in pcm) / len(pcm)) if pcm else 0
     db = lambda v: 20 * math.log10(v / 32768) if v else -99
     clip = sum(1 for v in pcm if abs(v) >= 32767)
-    print(f"Guardado {path}: {secs:.1f} s, {rate} Hz, mono 16-bit")
-    print(f"Pico {db(peak):.1f} dBFS | RMS {db(rms):.1f} dBFS | saturadas {clip}")
-    print(f"Ouve com: mpv '{path}'")
+    print(f"Saved {path}: {secs:.1f} s, {rate} Hz, mono 16-bit")
+    print(f"Peak {db(peak):.1f} dBFS | RMS {db(rms):.1f} dBFS | clipped samples {clip}")
+    print(f"Listen with: mpv '{path}'")
 
 
 if __name__ == "__main__":

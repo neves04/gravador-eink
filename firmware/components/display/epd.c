@@ -1,6 +1,6 @@
-// Driver SSD1681 (painel 200x200 P/B) usando as waveforms OTP do próprio painel.
-// Sequência baseada no datasheet SSD1681 (Solomon Systech) e confirmada contra
-// a ordem de inicialização do exemplo oficial Waveshare V2; não usamos LUTs custom.
+// SSD1681 driver (200x200 B/W panel) using the panel's own OTP waveforms.
+// Sequence based on the SSD1681 datasheet (Solomon Systech) and checked against
+// the init order of the official Waveshare V2 example; no custom LUTs.
 #include "epd.h"
 #include "board_pins.h"
 #include "board_power.h"
@@ -15,8 +15,8 @@
 
 static const char *TAG = "epd";
 static spi_device_handle_t s_spi;
-static uint8_t *s_prev;      // o que está atualmente no ecrã (para RAM "antiga" 0x26)
-static uint8_t *s_dma;       // buffer DMA para envio
+static uint8_t *s_prev;      // what is currently on screen (for the "old" RAM, 0x26)
+static uint8_t *s_dma;       // DMA buffer for transfers
 static bool s_need_full = true;
 static bool s_awake;
 
@@ -25,7 +25,7 @@ static esp_err_t wait_busy(int timeout_ms)
     int t = 0;
     while (gpio_get_level(PIN_EPD_BUSY) == 1) {
         if (t >= timeout_ms) {
-            ESP_LOGE(TAG, "BUSY preso a HIGH após %d ms (rail do painel ligado?)", t);
+            ESP_LOGE(TAG, "BUSY stuck HIGH after %d ms (is the panel rail on?)", t);
             return ESP_ERR_TIMEOUT;
         }
         vTaskDelay(pdMS_TO_TICKS(5));
@@ -55,8 +55,8 @@ static void cmd_data(uint8_t c, const uint8_t *d, size_t n)
 
 static void write_ram(uint8_t ram_cmd, const uint8_t *fb)
 {
-    CMD(0x4E, 0x00);         // contador X
-    CMD(0x4F, 0x00, 0x00);   // contador Y
+    CMD(0x4E, 0x00);         // X counter
+    CMD(0x4F, 0x00, 0x00);   // Y counter
     cmd(ram_cmd);
     memcpy(s_dma, fb, EPD_FB_SIZE);
     spi_tx(s_dma, EPD_FB_SIZE, true);
@@ -73,12 +73,12 @@ static esp_err_t controller_init(void)
 
     cmd(0x12);  // SWRESET
     if ((err = wait_busy(1000))) return err;
-    CMD(0x01, 0xC7, 0x00, 0x00);        // 200 gates, varrimento normal
+    CMD(0x01, 0xC7, 0x00, 0x00);        // 200 gates, normal scan
     CMD(0x11, 0x03);                    // X+, Y+
-    CMD(0x44, 0x00, (EPD_W / 8) - 1);   // janela X em bytes
+    CMD(0x44, 0x00, (EPD_W / 8) - 1);   // X window in bytes
     CMD(0x45, 0x00, 0x00, (EPD_H - 1) & 0xFF, (EPD_H - 1) >> 8);
-    CMD(0x3C, 0x05);                    // borda: segue LUT (branco)
-    CMD(0x18, 0x80);                    // sensor de temperatura interno
+    CMD(0x3C, 0x05);                    // border: follows LUT (white)
+    CMD(0x18, 0x80);                    // internal temperature sensor
     s_awake = true;
     return wait_busy(1000);
 }
@@ -111,9 +111,9 @@ esp_err_t epd_init(void)
         };
         ESP_ERROR_CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO));
         spi_device_interface_config_t dev = {
-            .clock_speed_hz = 20 * 1000 * 1000,  // SSD1681: escrita até 20 MHz
+            .clock_speed_hz = 20 * 1000 * 1000,  // SSD1681: writes up to 20 MHz
             .mode = 0,
-            .spics_io_num = -1,                  // CS manual: um comando + dados por bloco
+            .spics_io_num = -1,                  // manual CS: one command + data per block
             .queue_size = 1,
         };
         ESP_ERROR_CHECK(spi_bus_add_device(SPI2_HOST, &dev, &s_spi));
@@ -122,14 +122,14 @@ esp_err_t epd_init(void)
     vTaskDelay(pdMS_TO_TICKS(20));
     s_need_full = true;
     esp_err_t err = controller_init();
-    if (err == ESP_OK) ESP_LOGI(TAG, "SSD1681 pronto");
+    if (err == ESP_OK) ESP_LOGI(TAG, "SSD1681 ready");
     return err;
 }
 
 esp_err_t epd_show(const uint8_t *fb, bool full)
 {
     esp_err_t err;
-    if (!s_awake) {  // painel foi posto a dormir: rail cortado, RAM perdida
+    if (!s_awake) {  // panel was put to sleep: rail cut, RAM lost
         power_epd(true);
         vTaskDelay(pdMS_TO_TICKS(20));
         s_need_full = true;
@@ -141,19 +141,19 @@ esp_err_t epd_show(const uint8_t *fb, bool full)
         CMD(0x3C, 0x05);
         write_ram(0x24, fb);
         write_ram(0x26, fb);
-        CMD(0x22, 0xF7);  // modo 1 (completo), desliga analógico no fim
+        CMD(0x22, 0xF7);  // mode 1 (full), analog off at the end
     } else {
         CMD(0x3C, 0x80);
         write_ram(0x26, s_prev);
         write_ram(0x24, fb);
-        CMD(0x22, 0xFF);  // modo 2 (parcial), desliga analógico no fim
+        CMD(0x22, 0xFF);  // mode 2 (partial), analog off at the end
     }
     cmd(0x20);
     err = wait_busy(5000);
     if (err == ESP_OK) {
         memcpy(s_prev, fb, EPD_FB_SIZE);
         s_need_full = false;
-        ESP_LOGD(TAG, "refresh %s em %ld ms", full ? "completo" : "parcial",
+        ESP_LOGD(TAG, "%s refresh in %ld ms", full ? "full" : "partial",
                  (long)(esp_log_timestamp() - t0));
     } else {
         s_need_full = true;
@@ -164,7 +164,7 @@ esp_err_t epd_show(const uint8_t *fb, bool full)
 void epd_sleep(void)
 {
     if (s_awake) {
-        CMD(0x10, 0x01);  // deep sleep modo 1
+        CMD(0x10, 0x01);  // deep sleep mode 1
         vTaskDelay(pdMS_TO_TICKS(5));
         s_awake = false;
     }

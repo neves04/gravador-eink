@@ -50,10 +50,11 @@ static bool parse_meta(const char *path, rec_meta_t *m)
         else if (!strcmp(line, "started")) m->started = strtoll(v, NULL, 10);
         else if (!strcmp(line, "dur_ms")) m->dur_ms = strtoul(v, NULL, 10);
         else if (!strcmp(line, "attempts")) m->attempts = atoi(v);
+        else if (!strcmp(line, "seq")) m->seq = strtoul(v, NULL, 10);
         else if (!strcmp(line, "end")) end_ok = true;
     }
     fclose(f);
-    return state_ok && end_ok;  // "end=1" no fim prova que o ficheiro está completo
+    return state_ok && end_ok;  // a trailing "end=1" proves the file is complete
 }
 
 static esp_err_t write_meta(const rec_meta_t *m)
@@ -63,13 +64,13 @@ static esp_err_t write_meta(const rec_meta_t *m)
     path_of(m, "meta", meta, sizeof(meta));
     FILE *f = fopen(tmp, "w");
     if (!f) return ESP_FAIL;
-    fprintf(f, "id=%s\nstate=%s\nbytes=%" PRIu32 "\nstarted=%" PRId64 "\ndur_ms=%" PRIu32 "\nattempts=%d\nend=1\n",
-            m->id, recq_state_name(m->state), m->bytes, m->started, m->dur_ms, m->attempts);
+    fprintf(f, "id=%s\nstate=%s\nbytes=%" PRIu32 "\nstarted=%" PRId64 "\ndur_ms=%" PRIu32 "\nattempts=%d\nseq=%" PRIu32 "\nend=1\n",
+            m->id, recq_state_name(m->state), m->bytes, m->started, m->dur_ms, m->attempts, m->seq);
     bool ok = fflush(f) == 0 && fsync(fileno(f)) == 0;
     ok = (fclose(f) == 0) && ok;
     if (!ok) return ESP_FAIL;
-    // FAT não substitui no rename: apagar e renomear. Um crash entre os dois
-    // deixa só o .tmp completo, que a recuperação aproveita.
+    // FAT rename does not overwrite: unlink, then rename. A crash in between
+    // leaves only the complete .tmp, which recovery picks up.
     unlink(meta);
     return rename(tmp, meta) == 0 ? ESP_OK : ESP_FAIL;
 }
@@ -88,7 +89,7 @@ static void scan_dir(const char *dir, bool (*cb)(const rec_meta_t *, void *), vo
         snprintf(m.dir, sizeof(m.dir), "%s", dir);
         snprintf(path, sizeof(path), "%.15s/%.40s", dir, e->d_name);
         if (!parse_meta(path, &m)) {
-            ESP_LOGW(TAG, "meta ilegível: %s", path);
+            ESP_LOGW(TAG, "unreadable meta: %s", path);
             continue;
         }
         if (!cb(&m, arg)) break;
@@ -123,7 +124,7 @@ int recq_pending_count(void)
     return s_pending;
 }
 
-// --- Recuperação -----------------------------------------------------------
+// --- Recovery ----------------------------------------------------------------
 
 static void recover_dir(const char *dir)
 {
@@ -139,7 +140,7 @@ static void recover_dir(const char *dir)
         rec_meta_t m = { 0 };
         snprintf(m.dir, sizeof(m.dir), "%s", dir);
         if (!strcmp(ext, ".tmp")) {
-            // Crash entre escrever o .tmp e renomear: usar o .tmp se estiver completo.
+            // Crash between writing the .tmp and renaming it: use the .tmp if complete.
             snprintf(m.id, sizeof(m.id), "%.*s", (int)(n - 4), e->d_name);
             path_of(&m, "tmp", a, sizeof(a));
             path_of(&m, "meta", b, sizeof(b));
@@ -151,7 +152,7 @@ static void recover_dir(const char *dir)
             snprintf(m.id, sizeof(m.id), "%.*s", (int)(n - 4), e->d_name);
             path_of(&m, "meta", b, sizeof(b));
             struct stat st;
-            if (stat(b, &st) != 0) {  // WAV sem meta: crash logo após criar o ficheiro
+            if (stat(b, &st) != 0) {  // WAV without meta: crash right after creating the file
                 path_of(&m, "wav", a, sizeof(a));
                 m.bytes = wav_repair(a);
                 m.state = REC_PENDING;
@@ -164,7 +165,7 @@ static void recover_dir(const char *dir)
     }
     closedir(d);
 
-    // Gravações interrompidas: fechar o WAV e pôr na fila.
+    // Interrupted recordings: fix the WAV and queue it.
     d = opendir(dir);
     if (!d) return;
     while ((e = readdir(d))) {
@@ -180,11 +181,11 @@ static void recover_dir(const char *dir)
         m.dur_ms = (uint64_t)m.bytes * 1000 / 32000;
         m.state = REC_PENDING;
         write_meta(&m);
-        ESP_LOGW(TAG, "recuperada gravação interrompida %s (%.1f s)", m.id, m.dur_ms / 1000.0);
+        ESP_LOGW(TAG, "recovered interrupted recording %s (%.1f s)", m.id, m.dur_ms / 1000.0);
         fixed++;
     }
     closedir(d);
-    if (fixed) ESP_LOGI(TAG, "%s: %d ficheiro(s) recuperado(s)", dir, fixed);
+    if (fixed) ESP_LOGI(TAG, "%s: %d file(s) recovered", dir, fixed);
 }
 
 esp_err_t recq_init(void)
@@ -195,7 +196,7 @@ esp_err_t recq_init(void)
     if (storage_has_sd()) recover_dir(STORAGE_SD_ROOT);
     xSemaphoreGive(s_lock);
     recount();
-    ESP_LOGI(TAG, "%d gravação(ões) por enviar", s_pending);
+    ESP_LOGI(TAG, "%d recording(s) not uploaded", s_pending);
     return ESP_OK;
 }
 
@@ -218,6 +219,7 @@ esp_err_t recq_create(const char *dir, int64_t started, rec_meta_t *m)
     *m = (rec_meta_t){ .state = REC_RECORDING, .started = started };
     snprintf(m->dir, sizeof(m->dir), "%s", dir);
     uint32_t seq = next_seq();
+    m->seq = seq;
     if (started > 0) {
         time_t t = started;
         struct tm u;
@@ -249,18 +251,17 @@ typedef struct {
     bool found;
 } latest_t;
 
-static uint32_t seq_of(const char *id)
+static uint32_t seq_of(const rec_meta_t *m)
 {
-    const char *dash = strrchr(id, '-');
+    if (m->seq) return m->seq;
+    const char *dash = strrchr(m->id, '-');  // older metas without "seq="
     return dash ? strtoul(dash + 1, NULL, 10) : 0;
 }
 
 static bool latest_cb(const rec_meta_t *m, void *arg)
 {
     latest_t *l = arg;
-    // IDs com hora ordenam-se por texto; o contador desempata e cobre "semhora".
-    if (!l->found || strcmp(m->id, l->best.id) > 0 ||
-        (!strncmp(m->id, "semhora", 7) && seq_of(m->id) > seq_of(l->best.id))) {
+    if (!l->found || seq_of(m) > seq_of(&l->best)) {
         l->best = *m;
         l->found = true;
     }

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# esptool nativo ou em Docker. Ex.: tools/esptool.sh -p /dev/ttyACM0 flash_id
+# Native esptool or via Docker. E.g.: tools/esptool.sh -p /dev/ttyACM0 flash_id
 set -euo pipefail
 IDF_IMAGE="${IDF_IMAGE:-espressif/idf:v5.5.1}"
 if command -v esptool.py >/dev/null 2>&1; then exec esptool.py --chip esp32s3 "$@"; fi

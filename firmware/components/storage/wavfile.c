@@ -72,7 +72,7 @@ uint32_t wav_repair(const char *path)
 {
     struct stat st;
     if (stat(path, &st) != 0 || st.st_size < WAV_HEADER_SIZE) return 0;
-    uint32_t data = (st.st_size - WAV_HEADER_SIZE) & ~1u;  // amostras inteiras
+    uint32_t data = (st.st_size - WAV_HEADER_SIZE) & ~1u;  // whole samples only
     FILE *f = fopen(path, "r+b");
     if (!f) return 0;
     uint8_t h[WAV_HEADER_SIZE];

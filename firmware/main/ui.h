@@ -3,10 +3,10 @@
 
 typedef enum { SCREEN_HOME, SCREEN_TASKS, SCREEN_HELP, SCREEN_COUNT } screen_t;
 
-// Desenha o ecrã correspondente ao estado atual e faz refresh (parcial, com
-// refresh completo periódico ou ao mudar de "modo").
+// Draws the screen for the current state and refreshes it (partial, with a
+// periodic full refresh or when switching "mode").
 void ui_render(screen_t screen);
-// Mensagem curta mostrada no ecrã inicial durante alguns segundos.
+// Short message shown on the home screen for a few seconds.
 void ui_flash_message(const char *msg);
-// Ecrã final antes de dormir.
+// Final screen before sleep.
 void ui_sleep_screen(void);

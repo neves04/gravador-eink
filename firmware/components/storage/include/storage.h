@@ -3,22 +3,22 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-// Dois sítios possíveis para gravações:
-//  - microSD (SDMMC 1-bit) em /sdcard/rec, preferido quando existe;
-//  - partição FAT interna "storage" (~2,8 MB, ~90 s) em /flash/rec, sempre disponível.
-// Gravações já feitas na flash continuam lá até serem enviadas, mesmo depois de
-// aparecer um cartão; só as novas vão para o cartão.
+// Two possible places for recordings:
+//  - microSD (SDMMC 1-bit) at /sdcard/rec, preferred when present;
+//  - internal FAT partition "storage" (~2.8 MB, ~90 s) at /flash/rec, always available.
+// Recordings already on flash stay there until uploaded, even after a card
+// appears; only new ones go to the card.
 #define STORAGE_SD_ROOT    "/sdcard/rec"
 #define STORAGE_FLASH_ROOT "/flash/rec"
 
-esp_err_t storage_init(void);   // monta a flash e tenta o cartão
+esp_err_t storage_init(void);   // mounts flash and tries the card
 bool storage_has_sd(void);
-// Tenta montar o cartão se ainda não estiver montado. Devolve true se mudou.
-// Bloqueia até ~1 s se não houver cartão: chamar fora do caminho do áudio.
+// Tries to mount the card if not mounted yet. Returns true if the state changed.
+// Blocks up to ~1 s without a card: never call it from the audio path.
 bool storage_poll_sd(void);
-// Marca o cartão como perdido (ex.: erro de escrita) e desmonta-o.
+// Marks the card as lost (e.g. write error) and unmounts it.
 void storage_sd_lost(void);
-// Diretório onde vão as novas gravações.
+// Directory for new recordings.
 const char *storage_active_root(void);
-// Espaço livre em bytes no sistema de ficheiros que contém 'root'.
+// Free bytes on the filesystem that holds 'root'.
 uint64_t storage_free_bytes(const char *root);

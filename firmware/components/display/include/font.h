@@ -2,10 +2,10 @@
 #include <stdint.h>
 
 typedef struct {
-    uint32_t offset;  // byte inicial no bitmap
+    uint32_t offset;  // first byte in the bitmap
     uint8_t w, h;
-    int8_t xo, yo;    // deslocamento relativo à origem / linha de base
-    uint8_t adv;      // avanço horizontal
+    int8_t xo, yo;    // offset from the pen origin / baseline
+    uint8_t adv;      // horizontal advance
 } font_glyph_t;
 
 typedef struct {
@@ -17,4 +17,4 @@ typedef struct {
 
 extern const font_t font_small;   // DejaVu Sans 14 px
 extern const font_t font_medium;  // DejaVu Sans Bold 18 px
-extern const font_t font_big;     // DejaVu Sans Bold 44 px (só ' '..':')
+extern const font_t font_big;     // DejaVu Sans Bold 44 px (only ' '..':')

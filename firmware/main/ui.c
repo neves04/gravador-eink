@@ -14,7 +14,7 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 
-#define FULL_REFRESH_EVERY 20  // parciais entre refreshes completos (ghosting)
+#define FULL_REFRESH_EVERY 20  // partial refreshes between full ones (ghosting)
 #define MESSAGE_MS         6000
 
 static const char *TAG = "ui";
@@ -60,7 +60,7 @@ static void top_bar(const char *title)
     }
     int w = gfx_text_width(&font_small, buf);
     gfx_text(EPD_W - 3 - w, 1, &font_small, buf, GFX_BLACK);
-    // Wi-Fi: ainda não existe (Fase 5): ícone riscado.
+    // Wi-Fi does not exist yet (phase 5): crossed-out icon.
     int x = EPD_W - 3 - w - 22;
     for (int i = 0; i < 3; i++) gfx_fill_rect(x + i * 5, 12 - i * 3, 3, 3 + i * 3, GFX_BLACK);
     gfx_hline(x - 1, 15, 15, GFX_BLACK);
@@ -196,8 +196,8 @@ void ui_render(screen_t screen)
     else if (screen == SCREEN_TASKS) draw_tasks();
     else if (screen == SCREEN_HELP) draw_help();
     else draw_home();
-    // Refresh completo ao entrar/sair do ecrã de gravação (limpa fantasmas);
-    // entre ecrãs do menu chega o parcial.
+    // Full refresh when entering/leaving the recording screen (clears ghosting);
+    // partial is enough between menu screens.
     bool full = (mode >= 100) != (s_last_mode >= 100) || s_last_mode < 0;
     s_last_mode = mode;
     show(full);

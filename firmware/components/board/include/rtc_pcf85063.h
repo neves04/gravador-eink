@@ -3,10 +3,12 @@
 #include <time.h>
 #include "esp_err.h"
 
-// O RTC guarda sempre UTC. A conversão para hora local é feita pelo TZ do sistema.
+// The RTC always stores UTC; conversion to local time uses the system TZ.
 esp_err_t pcf85063_init(void);
-// Lê a hora (UTC). 'valid' fica false se o oscilador parou (perdeu alimentação).
+// Reads the time (UTC). 'valid' is false if the oscillator stopped (power loss).
 esp_err_t pcf85063_read(struct tm *utc, bool *valid);
 esp_err_t pcf85063_write(const struct tm *utc);
-// Copia a hora do RTC para o relógio do sistema, se for válida.
+// Copies the RTC time to the system clock if it is valid.
 bool pcf85063_to_system(void);
+// Result of the last pcf85063_to_system() call, for diagnostics.
+const char *pcf85063_boot_status(void);

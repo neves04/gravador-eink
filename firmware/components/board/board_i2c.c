@@ -17,7 +17,7 @@ esp_err_t board_i2c_init(void)
         .flags.enable_internal_pullup = true,
     };
     esp_err_t err = i2c_new_master_bus(&cfg, &s_bus);
-    if (err != ESP_OK) ESP_LOGE(TAG, "init falhou: %s", esp_err_to_name(err));
+    if (err != ESP_OK) ESP_LOGE(TAG, "init failed: %s", esp_err_to_name(err));
     return err;
 }
 

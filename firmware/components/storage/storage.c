@@ -22,27 +22,27 @@ static void ensure_dir(const char *p)
 static esp_err_t mount_flash(void)
 {
     esp_vfs_fat_mount_config_t cfg = {
-        .format_if_mount_failed = true,  // partição nossa: se estiver estragada, formata
+        .format_if_mount_failed = true,  // our own partition: format it if corrupted
         .max_files = 4,
         .allocation_unit_size = 4096,
     };
     esp_err_t err = esp_vfs_fat_spiflash_mount_rw_wl("/flash", "storage", &cfg, &s_wl);
     if (err != ESP_OK) {
-        ESP_LOGE(TAG, "flash interna: %s", esp_err_to_name(err));
+        ESP_LOGE(TAG, "internal flash: %s", esp_err_to_name(err));
         return err;
     }
     ensure_dir(STORAGE_FLASH_ROOT);
-    ESP_LOGI(TAG, "flash interna montada, %llu KB livres", storage_free_bytes(STORAGE_FLASH_ROOT) / 1024);
+    ESP_LOGI(TAG, "internal flash mounted, %llu KB free", storage_free_bytes(STORAGE_FLASH_ROOT) / 1024);
     return ESP_OK;
 }
 
 static bool mount_sd(void)
 {
     esp_vfs_fat_mount_config_t cfg = {
-        .format_if_mount_failed = false,  // nunca formatar o cartão do utilizador
+        .format_if_mount_failed = false,  // never format the user's card
         .max_files = 4,
         .allocation_unit_size = 32 * 1024,
-        .disk_status_check_enable = true,  // deteta cartão removido em vez de escrever no vazio
+        .disk_status_check_enable = true,  // detect card removal instead of writing into the void
     };
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
     host.max_freq_khz = SDMMC_FREQ_HIGHSPEED;
@@ -54,7 +54,7 @@ static bool mount_sd(void)
     slot.flags |= SDMMC_SLOT_FLAG_INTERNAL_PULLUP;
 
     esp_log_level_t lvl = esp_log_level_get("sdmmc_common");
-    esp_log_level_set("sdmmc_common", ESP_LOG_NONE);  // sem cartão é normal: não encher o log
+    esp_log_level_set("sdmmc_common", ESP_LOG_NONE);  // no card is normal: don't flood the log
     esp_log_level_set("vfs_fat_sdmmc", ESP_LOG_NONE);
     esp_err_t err = esp_vfs_fat_sdmmc_mount("/sdcard", &host, &slot, &cfg, &s_card);
     esp_log_level_set("sdmmc_common", lvl);
@@ -62,11 +62,11 @@ static bool mount_sd(void)
     s_host_ready = true;
     if (err != ESP_OK) {
         s_card = NULL;
-        ESP_LOGD(TAG, "sem microSD (%s)", esp_err_to_name(err));
+        ESP_LOGD(TAG, "no microSD (%s)", esp_err_to_name(err));
         return false;
     }
     ensure_dir(STORAGE_SD_ROOT);
-    ESP_LOGI(TAG, "microSD montado: %s, %llu MB, %llu MB livres", s_card->cid.name,
+    ESP_LOGI(TAG, "microSD mounted: %s, %llu MB, %llu MB free", s_card->cid.name,
              ((uint64_t)s_card->csd.capacity * s_card->csd.sector_size) >> 20,
              storage_free_bytes(STORAGE_SD_ROOT) >> 20);
     return true;
@@ -75,7 +75,7 @@ static bool mount_sd(void)
 esp_err_t storage_init(void)
 {
     esp_err_t err = mount_flash();
-    if (!mount_sd()) ESP_LOGI(TAG, "sem microSD: a gravar na flash interna");
+    if (!mount_sd()) ESP_LOGI(TAG, "no microSD: recording to internal flash");
     return err;
 }
 
@@ -85,7 +85,7 @@ bool storage_poll_sd(void)
 {
     if (s_card) {
         if (sdmmc_get_status(s_card) == ESP_OK) return false;
-        ESP_LOGW(TAG, "microSD deixou de responder");
+        ESP_LOGW(TAG, "microSD stopped responding");
         storage_sd_lost();
         return true;
     }
@@ -97,7 +97,7 @@ void storage_sd_lost(void)
     if (!s_card) return;
     esp_vfs_fat_sdcard_unmount("/sdcard", s_card);
     s_card = NULL;
-    ESP_LOGW(TAG, "microSD desmontado; novas gravações vão para a flash interna");
+    ESP_LOGW(TAG, "microSD unmounted; new recordings go to internal flash");
 }
 
 const char *storage_active_root(void) { return s_card ? STORAGE_SD_ROOT : STORAGE_FLASH_ROOT; }

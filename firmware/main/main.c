@@ -1,4 +1,4 @@
-// Gravador de notas e-ink. Fase 3: gravação persistente (microSD ou flash) com fila.
+// E-ink voice note recorder. Phase 3: persistent recording (microSD or flash) with a queue.
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +16,7 @@
 #include "nvs_flash.h"
 
 #include "app.h"
+#include "esp_timer.h"
 #include "board_i2c.h"
 #include "board_pins.h"
 #include "board_power.h"
@@ -41,14 +42,14 @@ void app_i2c_scan(void)
     for (int i = 0; i < g_app.i2c_count; i++) {
         snprintf(line + strlen(line), sizeof(line) - strlen(line), " 0x%02X", g_app.i2c_found[i]);
     }
-    ESP_LOGI(TAG, "I2C (%d):%s", g_app.i2c_count, g_app.i2c_count ? line : " nenhum");
+    ESP_LOGI(TAG, "I2C (%d):%s", g_app.i2c_count, g_app.i2c_count ? line : " none");
 }
 
 void app_read_sensors(void)
 {
     g_app.shtc3_ok = shtc3_read(&g_app.temp_c, &g_app.rh) == ESP_OK;
     g_app.vbat_mv = battery_mv();
-    ESP_LOGD(TAG, "SHTC3 %s %.1f°C %.0f%% | VBAT %d mV", g_app.shtc3_ok ? "ok" : "ERRO",
+    ESP_LOGD(TAG, "SHTC3 %s %.1f°C %.0f%% | VBAT %d mV", g_app.shtc3_ok ? "ok" : "ERROR",
              g_app.temp_c, g_app.rh, g_app.vbat_mv);
 }
 
@@ -56,12 +57,12 @@ static void go_to_sleep(void)
 {
     ui_sleep_screen();
     epd_sleep();
-    power_audio(false);
+    // The codec rail stays on (and held) in deep sleep: see power_init().
 
     while (buttons_pressed(BTN_ID_PWR) || buttons_pressed(BTN_ID_BOOT)) vTaskDelay(pdMS_TO_TICKS(20));
     vTaskDelay(pdMS_TO_TICKS(100));
 
-    // Mantém a bateria ligada e os rails desligados durante o sono.
+    // Keep the battery latch and the codec rail on, and the panel rail off.
     gpio_hold_en(PIN_VBAT_LATCH);
     gpio_hold_en(PIN_EPD_PWR);
     gpio_hold_en(PIN_AUDIO_PWR);
@@ -90,24 +91,24 @@ static void log_banner(void)
              d->project_name, d->version, d->idf_ver, chip.revision / 100, chip.revision % 100,
              (unsigned long)g_app.flash_mb, (unsigned long)g_app.psram_mb);
     if (phys != flash) {
-        ESP_LOGW(TAG, "flash física %lu MB != configurada %lu MB", (unsigned long)(phys >> 20),
+        ESP_LOGW(TAG, "physical flash %lu MB != configured %lu MB", (unsigned long)(phys >> 20),
                  (unsigned long)(flash >> 20));
     }
     if (esp_sleep_get_wakeup_cause() == ESP_SLEEP_WAKEUP_EXT1) {
         uint64_t pins = esp_sleep_get_ext1_wakeup_status();
-        ESP_LOGI(TAG, "acordou por botão (%s)", (pins & (1ULL << PIN_BTN_PWR)) ? "PWR" : "BOOT");
+        ESP_LOGI(TAG, "woken by button (%s)", (pins & (1ULL << PIN_BTN_PWR)) ? "PWR" : "BOOT");
     }
 }
 
-// Procura o microSD em segundo plano (montar sem cartão demora ~1 s).
+// Looks for a microSD in the background (a mount attempt without a card takes ~1 s).
 static void sd_poll_task(void *arg)
 {
     for (;;) {
         vTaskDelay(pdMS_TO_TICKS(SD_POLL_PERIOD_S * 1000));
-        if (recorder_state() != RECORDER_IDLE) continue;  // nunca mexer no cartão a meio de uma gravação
+        if (recorder_state() != RECORDER_IDLE) continue;  // never touch the card in the middle of a recording
         bool had = storage_has_sd();
         if (storage_poll_sd()) {
-            if (!had) recq_init();  // recuperar/contar o que já estiver no cartão
+            if (!had) recq_init();  // recover/count what is already on the card
             ui_flash_message(storage_has_sd() ? "microSD detetado" : "microSD removido");
             g_app.redraw = true;
         }
@@ -117,8 +118,7 @@ static void sd_poll_task(void *arg)
 void app_main(void)
 {
     power_init();
-    gpio_hold_dis(PIN_EPD_PWR);
-    gpio_hold_dis(PIN_AUDIO_PWR);
+    int64_t rail_on_us = esp_timer_get_time();
     setenv("TZ", APP_TZ, 1);
     tzset();
     log_banner();
@@ -129,21 +129,24 @@ void app_main(void)
         nvs_flash_init();
     }
 
+    // Give the codec rail time to settle before touching I2C (see power_init()).
+    int64_t wait_ms = 30 - (esp_timer_get_time() - rail_on_us) / 1000;
+    if (wait_ms > 0) vTaskDelay(pdMS_TO_TICKS(wait_ms));
     ESP_ERROR_CHECK(board_i2c_init());
     app_i2c_scan();
     g_app.rtc_ok = pcf85063_init() == ESP_OK;
     g_app.time_valid = g_app.rtc_ok && pcf85063_to_system();
-    if (shtc3_init(NULL) != ESP_OK) ESP_LOGW(TAG, "SHTC3 não responde");
+    if (shtc3_init(NULL) != ESP_OK) ESP_LOGW(TAG, "SHTC3 not responding");
     battery_init();
     app_read_sensors();
 
-    // Gravação primeiro: armazenamento, fila e áudio antes do ecrã.
+    // Recording first: storage, queue and audio before the display.
     storage_init();
     recq_init();
-    if (recorder_init() != ESP_OK) ESP_LOGE(TAG, "áudio falhou a inicializar");
+    if (recorder_init() != ESP_OK) ESP_LOGE(TAG, "audio init failed");
 
     QueueHandle_t q = buttons_init();
-    if (epd_init() != ESP_OK) ESP_LOGE(TAG, "ecrã falhou a inicializar");
+    if (epd_init() != ESP_OK) ESP_LOGE(TAG, "display init failed");
     screen_t screen = SCREEN_HOME;
     ui_render(screen);
     console_start();
@@ -155,7 +158,7 @@ void app_main(void)
         btn_event_t e;
         bool dirty = false;
         if (xQueueReceive(q, &e, pdMS_TO_TICKS(1000))) {
-            ESP_LOGI(TAG, "botão: %s", buttons_describe(&e));
+            ESP_LOGI(TAG, "button: %s", buttons_describe(&e));
             dirty = true;
             recorder_state_t rs = recorder_state();
             if (e.id == BTN_ID_PWR && e.kind == BTN_SHORT) {
@@ -163,7 +166,7 @@ void app_main(void)
                     recorder_stop();
                 } else if (rs == RECORDER_IDLE) {
                     screen = SCREEN_HOME;
-                    if (recorder_start() != ESP_OK) ESP_LOGE(TAG, "não consegui começar a gravar");
+                    if (recorder_start() != ESP_OK) ESP_LOGE(TAG, "could not start recording");
                 }
             } else if (e.id == BTN_ID_BOOT && e.kind == BTN_SHORT) {
                 if (rs == RECORDER_PLAYING) recorder_stop();
@@ -180,12 +183,12 @@ void app_main(void)
         }
         const char *rec_err = recorder_take_error();
         if (rec_err) {
-            ESP_LOGW(TAG, "gravador: %s", rec_err);
+            ESP_LOGW(TAG, "recorder: %s", rec_err);
             ui_flash_message(rec_err);
             dirty = true;
         }
         recorder_state_t rs = recorder_state();
-        if (rs != RECORDER_IDLE) {  // a gravar/ouvir: tempo e nível a cada segundo
+        if (rs != RECORDER_IDLE) {  // recording/playing: time and level every second
             ui_render(screen);
             shown = rs;
             continue;

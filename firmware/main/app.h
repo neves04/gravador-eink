@@ -4,17 +4,17 @@
 
 #define APP_TZ "WET0WEST,M3.5.0/1,M10.5.0"  // Europe/Lisbon
 
-// Estado partilhado entre o loop principal e a consola série.
+// State shared between the main loop and the serial console.
 typedef struct {
     uint8_t i2c_found[16];
     int i2c_count;
-    bool rtc_ok;          // RTC responde
-    bool time_valid;      // hora acertada
+    bool rtc_ok;          // RTC answers
+    bool time_valid;      // clock has been set
     bool shtc3_ok;
     float temp_c, rh;
     int vbat_mv;
     uint32_t flash_mb, psram_mb;
-    volatile bool redraw; // pedido de redesenho (ex.: hora acertada pela consola)
+    volatile bool redraw; // redraw request (e.g. time set from the console)
 } app_state_t;
 
 extern app_state_t g_app;

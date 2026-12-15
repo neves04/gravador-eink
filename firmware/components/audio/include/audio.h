@@ -3,20 +3,20 @@
 #include <stdint.h>
 #include "esp_err.h"
 
-// Formato das gravações: 16 kHz, 16-bit, mono.
+// Recording format: 16 kHz, 16-bit, mono.
 #define AUDIO_RATE        16000
-#define AUDIO_CHUNK       320      // frames por leitura (20 ms)
+#define AUDIO_CHUNK       320      // frames per read (20 ms)
 
-// Valores por omissão, fáceis de mudar (também ajustáveis pela consola: ganho / volume).
-#define AUDIO_MIC_GAIN_DB_DEFAULT 30.0f  // ganho do PGA do ES8311 (0..~42 dB)
+// Defaults, easy to change (also adjustable from the console: ganho / volume).
+#define AUDIO_MIC_GAIN_DB_DEFAULT 30.0f  // ES8311 PGA gain (0..~42 dB)
 #define AUDIO_VOLUME_DEFAULT      70     // 0..100
 
-// Cria I2S e objetos do codec. O rail de áudio fica desligado até gravar/tocar.
+// Creates I2S and codec objects. The audio rail stays off until recording/playing.
 esp_err_t audio_init(void);
 
-// Uma sessão de cada vez: gravar OU tocar.
+// One session at a time: record OR play.
 esp_err_t audio_rec_start(void);
-// Lê exatamente 'frames' amostras mono (bloqueia ~frames/16 ms).
+// Reads exactly 'frames' mono samples (blocks ~frames/16 ms).
 esp_err_t audio_rec_read(int16_t *mono, size_t frames);
 void audio_rec_stop(void);
 

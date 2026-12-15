@@ -33,7 +33,7 @@ void gfx_fill_rect(int x, int y, int w, int h, gfx_color_t c)
     for (int j = 0; j < h; j++) gfx_hline(x, y + j, w, c);
 }
 
-// Descodifica um codepoint UTF-8; avança *s. Inválido -> '?'.
+// Decodes one UTF-8 code point and advances *s. Invalid -> '?'.
 static uint32_t utf8_next(const char **s)
 {
     const uint8_t *p = (const uint8_t *)*s;
@@ -51,7 +51,7 @@ static uint32_t utf8_next(const char **s)
 static const font_glyph_t *glyph(const font_t *f, uint32_t cp)
 {
     if (cp < f->first || cp > f->last) cp = '?';
-    if (cp < f->first || cp > f->last) cp = f->first;  // fonte só com dígitos
+    if (cp < f->first || cp > f->last) cp = f->first;  // digits-only font
     return &f->glyphs[cp - f->first];
 }
 
@@ -97,8 +97,8 @@ int gfx_text_wrap(int x, int y, int w, int max_lines, const font_t *f, const cha
     int lines = 0;
     while (*s && lines < max_lines) {
         while (*s == ' ') s++;
-        if (*s == '\n') { s++; lines++; continue; }  // linha vazia
-        // Avança palavra a palavra enquanto couber.
+        if (*s == '\n') { s++; lines++; continue; }  // empty line
+        // Advance word by word while it fits.
         const char *p = s, *fit = s;
         while (*p && *p != '\n') {
             const char *q = p;
@@ -107,7 +107,7 @@ int gfx_text_wrap(int x, int y, int w, int max_lines, const font_t *f, const cha
             if (width_n(f, s, q - s) > w) break;
             fit = p = q;
         }
-        if (fit == s) {  // palavra maior que a linha: corta por carateres
+        if (fit == s) {  // word longer than the line: break by characters
             fit = s;
             while (*fit && *fit != '\n') {
                 const char *q = fit;
@@ -124,7 +124,7 @@ int gfx_text_wrap(int x, int y, int w, int max_lines, const font_t *f, const cha
         s = fit;
         if (*s == '\n') s++;
         bool more = *s && lines == max_lines - 1;
-        if (more) {  // última linha visível e ainda há texto: reticências
+        if (more) {  // last visible line with text left over: ellipsis
             while (n > 0 && width_n(f, line, n) + width_n(f, "...", 3) > w) {
                 do { n--; } while (n > 0 && (line[n] & 0xC0) == 0x80);
             }

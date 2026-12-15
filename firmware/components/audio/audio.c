@@ -1,6 +1,6 @@
-// ES8311 via esp_codec_dev (Espressif, Apache-2.0). Dois objetos de codec sobre o
-// mesmo chip: um só ADC (gravar, amplificador desligado) e um só DAC (tocar).
-// Cada sessão abre o chip do zero no modo certo, por isso nunca se misturam.
+// ES8311 via esp_codec_dev (Espressif, Apache-2.0). Two codec objects on the same
+// chip: ADC-only (record, amplifier off) and DAC-only (play). Each session opens
+// the chip from scratch in the right mode, so they never interfere.
 #include "audio.h"
 #include "board_i2c.h"
 #include "board_pins.h"
@@ -27,11 +27,11 @@ static int s_volume = AUDIO_VOLUME_DEFAULT;
 static esp_err_t i2s_setup(void)
 {
     i2s_chan_config_t chan = I2S_CHANNEL_DEFAULT_CONFIG(I2S_NUM_0, I2S_ROLE_MASTER);
-    // 16 x 30 ms = ~0,5 s em DMA: cobre as pausas de cache durante escritas na flash
-    // interna (apagar um setor pode levar centenas de ms), com a ISR em IRAM.
+    // 16 x 30 ms = ~0.5 s of DMA: covers cache-disabled stalls while writing to
+    // internal flash (a sector erase can take hundreds of ms), with the ISR in IRAM.
     chan.dma_desc_num = 16;
     chan.dma_frame_num = 480;
-    chan.auto_clear = true;         // toca silêncio se faltarem dados
+    chan.auto_clear = true;         // play silence on underrun
     ESP_RETURN_ON_ERROR(i2s_new_channel(&chan, &s_tx, &s_rx), TAG, "i2s_new_channel");
 
     i2s_std_config_t std = {
@@ -53,7 +53,7 @@ static esp_err_t i2s_setup(void)
 esp_err_t audio_init(void)
 {
     if (s_rec) return ESP_OK;
-    // Amplificador desligado até haver reprodução.
+    // Amplifier off until playback.
     gpio_set_level(PIN_PA_EN, 0);
     gpio_config_t pa = { .pin_bit_mask = 1ULL << PIN_PA_EN, .mode = GPIO_MODE_OUTPUT };
     gpio_config(&pa);
@@ -64,7 +64,7 @@ esp_err_t audio_init(void)
     const audio_codec_data_if_t *data_if = audio_codec_new_i2s_data(&i2s_cfg);
     audio_codec_i2c_cfg_t i2c_cfg = {
         .port = I2C_NUM_0,
-        .addr = ES8311_CODEC_DEFAULT_ADDR,  // 0x30 em 8 bits = 0x18 em 7 bits
+        .addr = ES8311_CODEC_DEFAULT_ADDR,  // 0x30 as 8-bit = 0x18 as 7-bit
         .bus_handle = board_i2c_bus(),
     };
     const audio_codec_ctrl_if_t *ctrl_if = audio_codec_new_i2c_ctrl(&i2c_cfg);
@@ -77,14 +77,14 @@ esp_err_t audio_init(void)
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_ADC,
         .pa_pin = -1,
         .use_mclk = true,
-        .no_dac_ref = true,  // canal direito vazio em vez de eco do DAC
+        .no_dac_ref = true,  // right channel empty instead of a DAC loopback
     };
     es8311_codec_cfg_t dac = {
         .ctrl_if = ctrl_if,
         .gpio_if = gpio_if,
         .codec_mode = ESP_CODEC_DEV_WORK_MODE_DAC,
         .pa_pin = PIN_PA_EN,
-        .pa_reverted = false,  // PA ativo HIGH (board_cfg.txt oficial, sem 'reverted')
+        .pa_reverted = false,  // PA active HIGH (official board_cfg.txt, no 'reverted')
         .use_mclk = true,
         .hw_gain = { .pa_voltage = 5.0, .codec_dac_voltage = 3.3 },
     };
@@ -97,29 +97,24 @@ esp_err_t audio_init(void)
     s_rec = esp_codec_dev_new(&rec);
     s_play = esp_codec_dev_new(&play);
     if (!s_rec || !s_play) return ESP_FAIL;
-    ESP_LOGI(TAG, "pronto (ganho %.0f dB, volume %d)", s_gain, s_volume);
+    ESP_LOGI(TAG, "ready (gain %.0f dB, volume %d)", s_gain, s_volume);
     return ESP_OK;
 }
 
 static esp_err_t open_dev(esp_codec_dev_handle_t dev)
 {
     if (s_active) return ESP_ERR_INVALID_STATE;
-    power_audio(true);
-    vTaskDelay(pdMS_TO_TICKS(30));  // estabilizar o rail antes de configurar o chip
     esp_codec_dev_sample_info_t fs = {
         .sample_rate = AUDIO_RATE,
         .channel = 2,
         .bits_per_sample = 16,
     };
-    // O esp_codec_dev desativa o canal antes de o reconfigurar; na primeira vez o
-    // canal ainda não está ativo e o driver I2S regista um erro inofensivo.
+    // esp_codec_dev disables the channel before reconfiguring it; the first time
+    // the channel is not enabled yet and the I2S driver logs a harmless error.
     esp_log_level_set("i2s_common", ESP_LOG_NONE);
     int rc = esp_codec_dev_open(dev, &fs);
     esp_log_level_set("i2s_common", ESP_LOG_WARN);
-    if (rc != ESP_CODEC_DEV_OK) {
-        power_audio(false);
-        return ESP_FAIL;
-    }
+    if (rc != ESP_CODEC_DEV_OK) return ESP_FAIL;
     s_active = dev;
     return ESP_OK;
 }
@@ -129,15 +124,14 @@ static void close_dev(void)
     if (!s_active) return;
     esp_codec_dev_close(s_active);
     s_active = NULL;
-    gpio_set_level(PIN_PA_EN, 0);
-    power_audio(false);
+    gpio_set_level(PIN_PA_EN, 0);  // the codec rail stays on: see power_init()
 }
 
 esp_err_t audio_rec_start(void)
 {
-    ESP_RETURN_ON_ERROR(open_dev(s_rec), TAG, "abrir gravação");
+    ESP_RETURN_ON_ERROR(open_dev(s_rec), TAG, "open recording");
     esp_codec_dev_set_in_gain(s_rec, s_gain);
-    // Descarta ~100 ms: o ADC arranca com um transitório.
+    // Drop ~100 ms: the ADC starts with a transient.
     for (int i = 0; i < 5; i++) esp_codec_dev_read(s_rec, s_stereo, sizeof(s_stereo));
     return ESP_OK;
 }
@@ -147,7 +141,7 @@ esp_err_t audio_rec_read(int16_t *mono, size_t frames)
     while (frames) {
         size_t n = frames > AUDIO_CHUNK ? AUDIO_CHUNK : frames;
         if (esp_codec_dev_read(s_rec, s_stereo, n * 4) != ESP_CODEC_DEV_OK) return ESP_FAIL;
-        for (size_t i = 0; i < n; i++) mono[i] = s_stereo[2 * i];  // microfone no canal esquerdo
+        for (size_t i = 0; i < n; i++) mono[i] = s_stereo[2 * i];  // microphone is on the left channel
         mono += n;
         frames -= n;
     }
@@ -158,7 +152,7 @@ void audio_rec_stop(void) { close_dev(); }
 
 esp_err_t audio_play_start(void)
 {
-    ESP_RETURN_ON_ERROR(open_dev(s_play), TAG, "abrir reprodução");
+    ESP_RETURN_ON_ERROR(open_dev(s_play), TAG, "open playback");
     esp_codec_dev_set_out_vol(s_play, s_volume);
     return ESP_OK;
 }

@@ -1,143 +1,144 @@
 # gravador-eink
 
-Gravador de notas de voz de bolso, com ecrã e-ink e IA **100 % local**.
+A pocket voice-note recorder with an e-ink screen and **100% local AI**.
 
-Carregas num botão, falas e carregas outra vez para parar. O dispositivo guarda o áudio
-e envia-o, quando houver Wi-Fi, para um servidor na tua própria rede. O servidor
-transcreve com [faster-whisper](https://github.com/SYSTRAN/faster-whisper) e gera título,
-resumo, tarefas e tags com [Ollama](https://ollama.com). No ecrã do dispositivo vês o
-estado, a última nota e as tarefas pendentes.
+Press a button, talk, press again to stop. The device stores the audio and, whenever
+Wi-Fi is available, uploads it to a server on your own network. The server transcribes it
+with [faster-whisper](https://github.com/SYSTRAN/faster-whisper) and generates a title,
+summary, action items and tags with [Ollama](https://ollama.com). The device screen shows
+status, the latest note and pending tasks.
 
-Não usa cloud nem chaves de API e não envia telemetria. O áudio nunca sai da tua rede.
+No cloud, no API keys, no telemetry. Audio never leaves your network.
 
-> **Estado:** em desenvolvimento, por fases. O firmware grava, guarda e recupera notas.
-> O backend começa na Fase 4. Ver [Estado](#estado).
+> **Status:** work in progress, built in phases. The firmware records, stores and
+> recovers notes; the backend starts in phase 4. See [Status](#status).
+>
+> The device UI is in European Portuguese (pt-PT); code and docs are in English.
 
 ```
-┌──────────────── ESP32-S3 (firmware/) ────────────────┐        ┌────── servidor (backend/) ──────┐
-│ botões → WAV 16 kHz mono → microSD ou flash interna  │  HTTP  │ FastAPI + SQLite                │
-│ fila persistente, envio com checksum e repetições  ──────────▶│ fila → faster-whisper → Ollama  │
-│ ecrã e-ink: hora, bateria, pendentes, tarefas      ◀──────────│ dashboard web + Markdown        │
+┌──────────────── ESP32-S3 (firmware/) ────────────────┐        ┌────── server (backend/) ────────┐
+│ buttons → 16 kHz mono WAV → microSD or internal flash│  HTTP  │ FastAPI + SQLite                │
+│ persistent queue, checksummed upload with retries  ──────────▶│ queue → faster-whisper → Ollama │
+│ e-ink: clock, battery, pending notes, tasks        ◀──────────│ web dashboard + Markdown export │
 └──────────────────────────────────────────────────────┘  LAN   └─────────────────────────────────┘
 ```
 
-**Grava primeiro, sincroniza depois.** Gravar nunca depende do Wi-Fi, do servidor ou do
-LLM. Cada nota só é apagada do dispositivo depois de o servidor confirmar a receção.
+**Record first, sync later.** Recording never depends on Wi-Fi, the server or the LLM.
+A note is only deleted from the device after the server confirms it received it intact.
 
 ## Hardware
 
-| Peça | Notas |
+| Part | Notes |
 |---|---|
-| [Waveshare ESP32-S3-ePaper-1.54](https://docs.waveshare.com/ESP32-S3-ePaper-1.54) **V2** (sem toque) | ESP32-S3 8 MB flash + 8 MB PSRAM, e-paper 200×200, codec ES8311 com microfone e altifalante, RTC, slot microSD |
-| microSD (opcional) | FAT32. Sem cartão, grava na flash interna (~90 s) |
-| Bateria LiPo 3,7 V (opcional) | conector MX1.25; com USB-C funciona sem bateria |
-| Servidor | qualquer máquina com Docker na LAN; GPU opcional para o Whisper |
+| [Waveshare ESP32-S3-ePaper-1.54](https://docs.waveshare.com/ESP32-S3-ePaper-1.54) **V2** (non-touch) | ESP32-S3 with 8 MB flash + 8 MB PSRAM, 200×200 e-paper, ES8311 codec with mic and speaker, RTC, microSD slot |
+| microSD (optional) | FAT32. Without a card, notes go to internal flash (~90 s) |
+| 3.7 V LiPo (optional) | MX1.25 connector; runs from USB-C without a battery |
+| Server | any machine with Docker on the LAN; GPU optional for Whisper |
 
-O pinout foi confirmado contra os exemplos oficiais da Waveshare para a V2. As diferenças
-encontradas em relação à documentação estão em [docs/hardware.md](docs/hardware.md).
+The pinout was checked against Waveshare's official V2 examples. Differences from the
+published docs are listed in [docs/hardware.md](docs/hardware.md).
 
-## Estrutura
+## Layout
 
 ```
 firmware/                 ESP-IDF 5.5 (C)
-  components/board/       pinos, rails de energia, bateria, I2C, RTC PCF85063, SHTC3
-  components/display/     driver SSD1681, framebuffer, fontes (DejaVu, Latin-1)
-  components/buttons/     leitura dos botões e gramática (curto/longo/combo)
-  components/audio/       ES8311 via esp_codec_dev (gravar / tocar)
-  components/storage/     microSD/flash, WAV em streaming, fila persistente com recuperação
-  main/                   gravador, interface e-ink, consola série
-  tools/                  idf.sh / esptool.sh (nativo ou Docker), wav_dump.py, gen_font.py
-backend/                  FastAPI (a partir da Fase 4)
-docs/hardware.md          pinout confirmado e notas de hardware
+  components/board/       pins, power rails, battery, I2C, PCF85063 RTC, SHTC3
+  components/display/     SSD1681 driver, framebuffer, fonts (DejaVu, Latin-1)
+  components/buttons/     button polling and gestures (short/long/combo)
+  components/audio/       ES8311 via esp_codec_dev (record / play)
+  components/storage/     microSD/flash, streaming WAV writer, persistent queue with recovery
+  main/                   recorder, e-ink UI, serial console
+  tools/                  idf.sh / esptool.sh (native or Docker), wav_dump.py, gen_font.py
+backend/                  FastAPI (from phase 4)
+docs/hardware.md          verified pinout and hardware notes
 ```
 
-### Porquê ESP-IDF (e não Arduino)
+### Why ESP-IDF (not Arduino)
 
-1. A Waveshare só publica exemplos ESP-IDF completos para a V2 (codec, SD, sleep) e pede IDF ≥ 5.5.
-2. O ES8311 tem driver oficial da Espressif (`esp_codec_dev`). SDMMC, OTA com rollback,
-   NVS e deep sleep são nativos e estáveis no IDF, sem camadas por cima.
-3. Versão fixada (`espressif/idf:v5.5.1`) e build reprodutível em Docker, sem instalar nada.
+1. Waveshare only ships complete ESP-IDF examples for the V2 board (codec, SD, sleep) and requires IDF ≥ 5.5.
+2. The ES8311 has an official Espressif driver (`esp_codec_dev`); SDMMC, OTA with rollback,
+   NVS and deep sleep are native and stable in IDF, with no extra layers.
+3. Pinned version (`espressif/idf:v5.5.1`) and a reproducible Docker build, nothing to install.
 
-## Compilar e gravar (Linux)
+## Build and flash (Linux)
 
-Tudo corre a partir de `firmware/`. O `tools/idf.sh` usa o `idf.py` nativo se existir;
-caso contrário corre a imagem Docker `espressif/idf:v5.5.1`.
+Run everything from `firmware/`. `tools/idf.sh` uses a native `idf.py` if present,
+otherwise the `espressif/idf:v5.5.1` Docker image.
 
 ```bash
 cd firmware
-tools/idf.sh build                              # compila
-tools/idf.sh -p /dev/ttyACM0 flash              # grava na placa
-tools/idf.sh -p /dev/ttyACM0 monitor            # consola série (sair: Ctrl+X)
-tools/esptool.sh -p /dev/ttyACM0 flash_id       # confirma o tamanho da flash
+tools/idf.sh build                              # build
+tools/idf.sh -p /dev/ttyACM0 flash              # flash the board
+tools/idf.sh -p /dev/ttyACM0 monitor            # serial console (exit: Ctrl+X)
+tools/esptool.sh -p /dev/ttyACM0 flash_id       # check flash size
 ```
 
-- A placa aparece como `/dev/ttyACM0` (USB nativo). Em Arch Linux o utilizador precisa do
-  grupo `uucp` (noutras distribuições, normalmente `dialout`). Sem ele, os scripts usam o Docker.
-- Se a gravação falhar: segura **BOOT**, liga o USB, larga BOOT e tenta outra vez.
-- Só pode haver **um** programa a usar a porta de cada vez. Os scripts avisam se já houver
-  um monitor aberto.
-- ESP-IDF nativo (opcional, mais rápido):
+- The board shows up as `/dev/ttyACM0` (native USB). Your user needs access to it
+  (`uucp` group on Arch, usually `dialout` elsewhere); otherwise the scripts fall back to Docker.
+- If flashing fails: hold **BOOT**, plug in USB, release BOOT and try again.
+- Only **one** program can use the port at a time; the scripts warn if a monitor is already open.
+- Native ESP-IDF (optional, faster):
   `git clone -b v5.5.1 --recursive https://github.com/espressif/esp-idf ~/esp/esp-idf`,
-  `~/esp/esp-idf/install.sh esp32s3` e, em cada terminal, `. ~/esp/esp-idf/export.sh`.
+  `~/esp/esp-idf/install.sh esp32s3`, then `. ~/esp/esp-idf/export.sh` in each terminal.
 
-## Utilização
+## Usage
 
-| Gesto | Ação |
+| Gesture | Action |
 |---|---|
-| **PWR** curto | gravar / parar |
-| **BOOT** curto | ecrã seguinte (início → tarefas → ajuda) |
-| **BOOT** longo (1,5 s) | sincronizar agora (Fase 5) |
-| **PWR** muito longo (5 s) | dormir (com bateria: desliga). Ignorado durante uma gravação. |
-| **PWR + BOOT** 10 s | reposição de fábrica (Fase 7) |
+| **PWR** short | record / stop |
+| **BOOT** short | next screen (home → tasks → help) |
+| **BOOT** long (1.5 s) | sync now (phase 5) |
+| **PWR** very long (5 s) | sleep (on battery: power off). Ignored while recording. |
+| **PWR + BOOT** 10 s | factory reset (phase 7) |
 
-Para acordar do sono, carrega em PWR. Nunca segures BOOT ao ligar o USB: o chip entra em
-modo de download.
+Press PWR to wake from sleep. Never hold BOOT while plugging in USB: the chip enters
+download mode.
 
-### Consola série
+### Serial console
 
-`help`, `hora [AAAA-MM-DD HH:MM:SS]` (hora local de Lisboa; o RTC guarda UTC), `i2c`,
-`sensores`, `gravar [s]`, `parar`, `ouvir`, `lista`, `ganho [dB]` (omissão 30),
-`volume [0-100]`, `wav`, `reiniciar`.
+`help`, `time [YYYY-MM-DD HH:MM:SS]` (Lisbon local time; the RTC stores UTC), `i2c`,
+`sensors`, `rec [s]`, `stop`, `play`, `list`, `gain [dB]` (mic gain, default 30),
+`volume [0-100]`, `wav`, `reboot`.
 
-Para copiar a última gravação para o PC (com o monitor fechado):
+To copy the latest recording to your PC (with the monitor closed):
 
 ```bash
-tools/wav_dump.py -p /dev/ttyACM0     # cria memo-AAAAMMDD-HHMMSS.wav e mostra pico/RMS
+tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prints peak/RMS
 ```
 
-## Como as gravações são guardadas
+## How recordings are stored
 
-- Formato **WAV 16 kHz, 16-bit, mono**, escrito em streaming. Um buffer de 10 s na PSRAM
-  separa o microfone do cartão ou da flash, e o DMA do I2S cobre ~0,5 s de pausa.
-- Destino: `/sdcard/rec` se houver microSD (detetado no arranque e de 20 em 20 s),
-  senão `/flash/rec` na partição FAT interna.
-- Cada nota tem um ID único `AAAAMMDD-HHMMSS-NNNN` (hora UTC + contador em NVS) e um
-  ficheiro `.meta` gravado de forma atómica, com o estado `recording` → `pending` →
-  `sent` → `confirmed`.
-- O cabeçalho WAV é atualizado a cada 5 s. Se a energia falhar a meio de uma gravação,
-  no arranque seguinte o ficheiro é reparado e a nota entra na fila.
+- **16 kHz, 16-bit, mono WAV**, written as a stream. A 10 s PSRAM ring buffer decouples
+  the microphone from the card/flash, and the I2S DMA covers ~0.5 s of stalls.
+- Target: `/sdcard/rec` when a microSD is present (checked at boot and every 20 s),
+  otherwise `/flash/rec` on the internal FAT partition.
+- Each note gets a unique ID `YYYYMMDD-HHMMSS-NNNN` (UTC time + NVS counter) and an
+  atomically written `.meta` file with its state: `recording` → `pending` → `sent` →
+  `confirmed`.
+- The WAV header is updated every 2 s. If power fails mid-recording, the file is repaired
+  on the next boot and the note is queued; at most ~2 s are lost.
 
-## Estado
+## Status
 
-| Fase | Estado |
+| Phase | Status |
 |---|---|
-| 1. Bring-up (ecrã, RTC, sensor, botões, bateria, sleep) | ✅ testada na placa |
-| 2. Áudio ES8311 (gravar, ouvir, exportar WAV) | ✅ testada na placa |
-| 3. Gravação persistente (microSD/flash), fila, interface | 🚧 implementada; testes na placa em curso |
-| 4. Backend mínimo (FastAPI, faster-whisper, simulador) | por fazer |
-| 5. Sincronização dispositivo ↔ servidor | por fazer |
-| 6. Ollama, exportação Markdown, dashboard completo | por fazer |
-| 7. Energia, portal de configuração Wi-Fi, OTA | partições OTA já preparadas |
+| 1. Bring-up (display, RTC, sensor, buttons, battery, sleep) | ✅ tested on hardware |
+| 2. ES8311 audio (record, play, WAV export) | ✅ tested on hardware |
+| 3. Persistent recording (microSD/flash), queue, UI | 🚧 implemented; hardware tests in progress |
+| 4. Minimal backend (FastAPI, faster-whisper, device simulator) | to do |
+| 5. Device ↔ server sync | to do |
+| 6. Ollama enrichment, Markdown export, full dashboard | to do |
+| 7. Power management, Wi-Fi setup portal, OTA | OTA partitions already in place |
 
-Partições (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2,5 MB cada, `storage` FAT 2,9 MB.
+Partitions (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2.5 MB each, `storage` FAT 2.9 MB.
 
-## Créditos e licenças
+## Credits and licenses
 
-- Código: [MIT](LICENSE).
-- Pinout e ordem de arranque confirmados contra os exemplos oficiais da Waveshare.
-  Esses exemplos não têm licença explícita, por isso **nenhum código foi copiado**: os
-  drivers foram escritos a partir dos datasheets SSD1681, PCF85063A e SHTC3.
+- Code: [MIT](LICENSE).
+- Pinout and boot order checked against Waveshare's official examples. Those examples
+  have no explicit license, so **no code was copied**: the drivers were written from the
+  SSD1681, PCF85063A and SHTC3 datasheets.
 - [`esp_codec_dev`](https://components.espressif.com/components/espressif/esp_codec_dev)
-  (Espressif, Apache-2.0), descarregado pelo gestor de componentes do IDF.
-- Fontes bitmap geradas a partir de [DejaVu Sans](https://dejavu-fonts.github.io/)
-  (licença Bitstream Vera/DejaVu, que permite redistribuição) com `firmware/tools/gen_font.py`.
+  (Espressif, Apache-2.0), fetched by the IDF component manager.
+- Bitmap fonts generated from [DejaVu Sans](https://dejavu-fonts.github.io/)
+  (Bitstream Vera/DejaVu license, redistribution allowed) with `firmware/tools/gen_font.py`.

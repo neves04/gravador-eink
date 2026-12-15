@@ -15,7 +15,7 @@ static adc_cali_handle_t s_cali;
 
 static void out_pin(gpio_num_t pin, int level)
 {
-    // Definir o nível antes de ativar a saída evita um pulso no rail.
+    // Setting the level before enabling the output avoids a glitch on the rail.
     gpio_set_level(pin, level);
     gpio_config_t c = {
         .pin_bit_mask = 1ULL << pin,
@@ -29,12 +29,23 @@ static void out_pin(gpio_num_t pin, int level)
 
 void power_init(void)
 {
-    // O latch pode vir com hold ativo de um deep sleep anterior.
+    // The latch may still be held from a previous deep sleep.
     gpio_hold_dis(PIN_VBAT_LATCH);
+    gpio_hold_dis(PIN_AUDIO_PWR);
+    gpio_hold_dis(PIN_EPD_PWR);
     out_pin(PIN_VBAT_LATCH, 1);
-    out_pin(PIN_EPD_PWR, 1);    // desligado (ativo LOW)
-    out_pin(PIN_AUDIO_PWR, 1);  // desligado (ativo LOW)
-    ESP_LOGI(TAG, "latch bateria ON, rails EPD/áudio OFF");
+    out_pin(PIN_EPD_PWR, 1);    // off (active LOW)
+    // The codec rail (GPIO42 -> AO3401 -> PAVCC) stays ON and latched with
+    // gpio_hold, also across resets and deep sleep. When it drops (R73 pulls the
+    // gate up whenever GPIO42 floats, e.g. during a chip reset), the ES8311 is
+    // back-powered through the I2C pull-ups and disturbs the bus: every address
+    // ACKs, reads return garbage and the PCF85063 ends up with its OS flag set.
+    // The amplifier has its own switch (PIN_PA_EN), so idle draw is the codec in
+    // standby. See docs/hardware.md.
+    out_pin(PIN_AUDIO_PWR, 0);
+    s_audio_on = true;
+    gpio_hold_en(PIN_AUDIO_PWR);
+    ESP_LOGI(TAG, "battery latch ON, codec rail ON, EPD rail OFF");
 }
 
 void power_epd(bool on)
@@ -44,7 +55,9 @@ void power_epd(bool on)
 
 void power_audio(bool on)
 {
+    gpio_hold_dis(PIN_AUDIO_PWR);
     gpio_set_level(PIN_AUDIO_PWR, on ? 0 : 1);
+    gpio_hold_en(PIN_AUDIO_PWR);
     s_audio_on = on;
 }
 
@@ -52,7 +65,7 @@ bool power_audio_is_on(void) { return s_audio_on; }
 
 void power_release_latch(void)
 {
-    ESP_LOGW(TAG, "a largar latch da bateria");
+    ESP_LOGW(TAG, "releasing battery latch");
     gpio_hold_dis(PIN_VBAT_LATCH);
     gpio_set_level(PIN_VBAT_LATCH, 0);
 }
@@ -70,7 +83,7 @@ void battery_init(void)
         .bitwidth = ADC_BITWIDTH_12,
     };
     if (adc_cali_create_scheme_curve_fitting(&cal, &s_cali) != ESP_OK) {
-        ESP_LOGW(TAG, "sem calibração ADC em eFuse; leitura aproximada");
+        ESP_LOGW(TAG, "no ADC calibration in eFuse; reading is approximate");
         s_cali = NULL;
     }
 }
@@ -90,7 +103,7 @@ int battery_mv(void)
         sum += mv;
         n++;
     }
-    return n ? (sum / n) * 2 : -1;  // divisor 1/2
+    return n ? (sum / n) * 2 : -1;  // 1/2 divider
 }
 
 int battery_percent(int mv)

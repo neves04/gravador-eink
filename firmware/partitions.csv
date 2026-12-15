@@ -1,5 +1,5 @@
-# Flash de 8 MB. Duas partições de app para OTA com rollback (Fase 7) e uma
-# partição FAT para guardar gravações quando não há microSD (~2.8 MB ≈ 90 s de áudio).
+# 8 MB flash. Two app partitions for OTA with rollback (phase 7) and a FAT
+# partition for recordings when there is no microSD (~2.8 MB ≈ 90 s of audio).
 # Name,    Type, SubType, Offset,   Size
 nvs,       data, nvs,     0x9000,   0x6000
 otadata,   data, ota,     0xf000,   0x2000

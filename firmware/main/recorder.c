@@ -15,12 +15,12 @@
 #include "freertos/stream_buffer.h"
 #include "freertos/task.h"
 
-#define RING_SECONDS    10                       // folga para atrasos do cartão/flash
+#define RING_SECONDS    10                       // slack for card/flash stalls
 #define RING_BYTES      (RING_SECONDS * AUDIO_RATE * 2)
 #define WRITE_CHUNK     8192
-#define SYNC_EVERY_B    (5 * AUDIO_RATE * 2)     // cabeçalho + fsync a cada 5 s de áudio
-#define RESERVE_BYTES   (64 * 1024)              // folga no sistema de ficheiros
-#define MIN_FREE_BYTES  (RESERVE_BYTES + AUDIO_RATE * 2 * 2)  // pelo menos 2 s
+#define SYNC_EVERY_B    (2 * AUDIO_RATE * 2)     // header + fsync every 2 s: lose at most ~2 s
+#define RESERVE_BYTES   (64 * 1024)              // filesystem headroom
+#define MIN_FREE_BYTES  (RESERVE_BYTES + AUDIO_RATE * 2 * 2)  // at least 2 s
 
 static const char *TAG = "rec";
 
@@ -28,9 +28,9 @@ static StreamBufferHandle_t s_ring;
 static volatile recorder_state_t s_state;
 static volatile bool s_stop_capture, s_capture_done, s_stop_play;
 static volatile int s_level;
-static volatile uint32_t s_captured;      // bytes capturados nesta gravação
-static volatile uint32_t s_overflow;      // bytes perdidos por buffer cheio
-static uint64_t s_limit_bytes;            // máximo que cabe no destino
+static volatile uint32_t s_captured;      // bytes captured in this recording
+static volatile uint32_t s_overflow;      // bytes dropped because the ring was full
+static uint64_t s_limit_bytes;            // most that fits in the target
 static const char *s_target = "Flash";
 static const char *s_error;
 static rec_meta_t s_meta;
@@ -47,7 +47,7 @@ static void set_level(const int16_t *x, size_t n)
     s_level = lvl < 0 ? 0 : lvl > 100 ? 100 : lvl;
 }
 
-// Core 1, prioridade alta: só lê o I2S e empurra para o anel. Nunca toca em ficheiros.
+// Core 1, high priority: only reads I2S and pushes into the ring. Never touches files.
 static void capture_task(void *arg)
 {
     static int16_t chunk[AUDIO_CHUNK];
@@ -69,7 +69,7 @@ static void capture_task(void *arg)
     vTaskDelete(NULL);
 }
 
-// Core 0, prioridade média: esvazia o anel para o ficheiro.
+// Core 0, medium priority: drains the ring into the file.
 static void writer_task(void *arg)
 {
     uint8_t *buf = heap_caps_malloc(WRITE_CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
@@ -98,12 +98,12 @@ static void writer_task(void *arg)
                 s_stop_capture = true;
             }
         } else if (s_capture_done) {
-            break;  // anel vazio e captura terminada
+            break;  // ring empty and capture finished
         }
     }
     s_stop_capture = true;
     while (!s_capture_done) vTaskDelay(pdMS_TO_TICKS(10));
-    // Escreve o que ainda estiver no anel (se o ficheiro estiver bom).
+    // Write whatever is left in the ring (if the file is still good).
     size_t n;
     while (ok && (n = xStreamBufferReceive(s_ring, buf, WRITE_CHUNK, 0)) > 0) {
         if (wav_write(&w, buf, n) != ESP_OK) ok = false;
@@ -114,21 +114,21 @@ static void writer_task(void *arg)
     if (w.f && wav_close(&w) != ESP_OK && !s_error) s_error = "Erro a fechar ficheiro";
     free(buf);
 
-    if (bytes == 0) {  // nada útil: não deixar lixo na fila
+    if (bytes == 0) {  // nothing useful: don't leave junk in the queue
         unlink(path);
         char meta[64];
         snprintf(meta, sizeof(meta), "%s/%s.meta", s_meta.dir, s_meta.id);
         unlink(meta);
-        ESP_LOGW(TAG, "gravação vazia descartada");
+        ESP_LOGW(TAG, "empty recording discarded");
     } else {
         s_meta.bytes = bytes;
         s_meta.dur_ms = (uint64_t)bytes * 1000 / (AUDIO_RATE * 2);
         s_meta.state = REC_PENDING;
-        if (recq_save(&s_meta) != ESP_OK) ESP_LOGE(TAG, "falha a guardar meta de %s", s_meta.id);
-        ESP_LOGI(TAG, "%s: %.1f s em %s%s", s_meta.id, s_meta.dur_ms / 1000.0, s_meta.dir,
-                 s_overflow ? " (ATENÇÃO: houve perda por buffer cheio)" : "");
+        if (recq_save(&s_meta) != ESP_OK) ESP_LOGE(TAG, "failed to save meta for %s", s_meta.id);
+        ESP_LOGI(TAG, "%s: %.1f s in %s%s", s_meta.id, s_meta.dur_ms / 1000.0, s_meta.dir,
+                 s_overflow ? " (WARNING: audio dropped, ring buffer full)" : "");
     }
-    if (s_overflow) ESP_LOGE(TAG, "perdidos %lu bytes de áudio (escrita lenta)", (unsigned long)s_overflow);
+    if (s_overflow) ESP_LOGE(TAG, "dropped %lu audio bytes (slow writes)", (unsigned long)s_overflow);
     s_state = RECORDER_IDLE;
     vTaskDelete(NULL);
 }
@@ -173,7 +173,7 @@ esp_err_t recorder_start(void)
     s_stop_capture = s_capture_done = false;
     s_captured = s_overflow = 0;
     s_state = RECORDER_RECORDING;
-    ESP_LOGI(TAG, "a gravar %s em %s (cabem ~%.0f s)", s_meta.id, dir,
+    ESP_LOGI(TAG, "recording %s to %s (~%.0f s fit)", s_meta.id, dir,
              (double)s_limit_bytes / (AUDIO_RATE * 2));
     xTaskCreatePinnedToCore(writer_task, "rec_wr", 4096, NULL, 6, NULL, 0);
     xTaskCreatePinnedToCore(capture_task, "rec_cap", 3072, NULL, configMAX_PRIORITIES - 3, NULL, 1);
@@ -193,9 +193,9 @@ static void play_task(void *arg)
             set_level(buf, n);
             if (audio_play_write(buf, n) != ESP_OK) break;
             done += n * 2;
-            s_captured = done;  // reaproveitado para o tempo decorrido
+            s_captured = done;  // reused for elapsed time
         }
-        vTaskDelay(pdMS_TO_TICKS(200));  // esvaziar DMA antes de cortar o amplificador
+        vTaskDelay(pdMS_TO_TICKS(200));  // drain DMA before cutting the amplifier
     }
     if (f) fclose(f);
     audio_play_stop();

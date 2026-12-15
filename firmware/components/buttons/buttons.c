@@ -1,5 +1,5 @@
-// Leitura dos dois botões por polling (esp_timer, 10 ms) com debounce.
-// Polling em vez de interrupções: simples, sem ruído de ressaltos, custo desprezável.
+// Polls both buttons (esp_timer, 10 ms) with debouncing.
+// Polling instead of interrupts: simple, immune to bounce noise, negligible cost.
 #include "buttons.h"
 
 #include <stdio.h>
@@ -14,10 +14,10 @@
 typedef struct {
     gpio_num_t pin;
     bool raw, stable;
-    int raw_ms;        // há quanto tempo o valor cru está estável
-    int held_ms;       // há quanto tempo está premido (estável)
+    int raw_ms;        // how long the raw value has been stable
+    int held_ms;       // how long it has been held (debounced)
     bool long_sent, vlong_sent;
-    bool consumed;     // já usado num combo/arranque: não gera eventos até largar
+    bool consumed;     // used by a combo/at boot: no events until released
 } btn_t;
 
 static const char *TAG = "btn";
@@ -91,7 +91,7 @@ QueueHandle_t buttons_init(void)
         .pull_up_en = GPIO_PULLUP_ENABLE,
     };
     gpio_config(&c);
-    // Um botão já premido no arranque (ex.: PWR para ligar/acordar) é ignorado até largar.
+    // A button already held at boot (e.g. PWR to power on/wake) is ignored until released.
     for (int i = 0; i < 2; i++) {
         btn_t *b = &s_btn[i];
         b->raw = b->stable = gpio_get_level(b->pin) == 0;
@@ -102,7 +102,7 @@ QueueHandle_t buttons_init(void)
     esp_timer_handle_t t;
     ESP_ERROR_CHECK(esp_timer_create(&args, &t));
     ESP_ERROR_CHECK(esp_timer_start_periodic(t, TICK_MS * 1000));
-    ESP_LOGI(TAG, "botões prontos (PWR=GPIO%d, BOOT=GPIO%d)", PIN_BTN_PWR, PIN_BTN_BOOT);
+    ESP_LOGI(TAG, "buttons ready (PWR=GPIO%d, BOOT=GPIO%d)", PIN_BTN_PWR, PIN_BTN_BOOT);
     return s_q;
 }
 
@@ -115,7 +115,7 @@ bool buttons_pressed(btn_id_t id)
 const char *buttons_describe(const btn_event_t *e)
 {
     static const char *names[] = { "PWR", "BOOT", "PWR+BOOT" };
-    static const char *kinds[] = { "curto", "longo", "muito longo" };
+    static const char *kinds[] = { "short", "long", "very long" };
     static char buf[32];
     snprintf(buf, sizeof(buf), "%s %s", names[e->id], kinds[e->kind]);
     return buf;
