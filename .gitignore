@@ -1,0 +1,17 @@
+# firmware
+firmware/build/
+firmware/sdkconfig
+firmware/sdkconfig.old
+firmware/managed_components/
+
+# backend
+.env
+__pycache__/
+*.pyc
+.venv/
+backend/data/
+
+.vscode/
+.idea/
+firmware/memo-*.wav
+firmware/.wav_dump.tmp

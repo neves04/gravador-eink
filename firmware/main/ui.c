@@ -1,0 +1,220 @@
+#include "ui.h"
+#include "app.h"
+#include "board_power.h"
+#include "buttons.h"
+#include "epd.h"
+#include "gfx.h"
+#include "recorder.h"
+#include "recq.h"
+#include "storage.h"
+
+#include <stdio.h>
+#include <string.h>
+#include <time.h>
+#include "esp_log.h"
+#include "esp_timer.h"
+
+#define FULL_REFRESH_EVERY 20  // parciais entre refreshes completos (ghosting)
+#define MESSAGE_MS         6000
+
+static const char *TAG = "ui";
+static const char *WDAY[] = { "dom", "seg", "ter", "qua", "qui", "sex", "sáb" };
+static const char *MON[] = { "jan", "fev", "mar", "abr", "mai", "jun",
+                             "jul", "ago", "set", "out", "nov", "dez" };
+
+static char s_msg[40];
+static int64_t s_msg_until;
+static int s_last_mode = -1;
+
+void ui_flash_message(const char *msg)
+{
+    snprintf(s_msg, sizeof(s_msg), "%s", msg);
+    s_msg_until = esp_timer_get_time() / 1000 + MESSAGE_MS;
+}
+
+static void show(bool full)
+{
+    static int partials;
+    if (full || ++partials >= FULL_REFRESH_EVERY) { full = true; partials = 0; }
+    esp_err_t err = epd_show(gfx_fb(), full);
+    if (err != ESP_OK) ESP_LOGE(TAG, "epd_show: %s", esp_err_to_name(err));
+}
+
+static void fmt_duration(char *buf, size_t len, float secs)
+{
+    int s = (int)secs;
+    if (s >= 3600) snprintf(buf, len, "%dh%02d", s / 3600, (s / 60) % 60);
+    else if (s >= 60) snprintf(buf, len, "%d min", s / 60);
+    else snprintf(buf, len, "%d s", s);
+}
+
+static void top_bar(const char *title)
+{
+    char buf[24];
+    gfx_text(3, 1, &font_small, title, GFX_BLACK);
+    if (power_usb_host_connected()) {
+        snprintf(buf, sizeof(buf), "USB");
+    } else {
+        int p = battery_percent(g_app.vbat_mv);
+        snprintf(buf, sizeof(buf), p >= 0 ? "%d%%" : "?", p);
+    }
+    int w = gfx_text_width(&font_small, buf);
+    gfx_text(EPD_W - 3 - w, 1, &font_small, buf, GFX_BLACK);
+    // Wi-Fi: ainda não existe (Fase 5): ícone riscado.
+    int x = EPD_W - 3 - w - 22;
+    for (int i = 0; i < 3; i++) gfx_fill_rect(x + i * 5, 12 - i * 3, 3, 3 + i * 3, GFX_BLACK);
+    gfx_hline(x - 1, 15, 15, GFX_BLACK);
+    gfx_hline(x - 1, 16, 15, GFX_WHITE);
+    gfx_hline(0, 18, EPD_W, GFX_BLACK);
+}
+
+static void draw_home(void)
+{
+    char buf[64], dur[16];
+    gfx_clear(GFX_WHITE);
+    top_bar(storage_has_sd() ? "SD" : "Flash");
+
+    time_t now = time(NULL);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    if (g_app.time_valid) {
+        snprintf(buf, sizeof(buf), "%02d:%02d", lt.tm_hour, lt.tm_min);
+        gfx_text_aligned(20, &font_big, buf, GFX_CENTER, GFX_BLACK);
+        snprintf(buf, sizeof(buf), "%s, %d %s", WDAY[lt.tm_wday], lt.tm_mday, MON[lt.tm_mon]);
+    } else {
+        gfx_text_aligned(20, &font_big, "--:--", GFX_CENTER, GFX_BLACK);
+        snprintf(buf, sizeof(buf), "hora por acertar");
+    }
+    gfx_text_aligned(72, &font_small, buf, GFX_CENTER, GFX_BLACK);
+
+    int pend = recq_pending_count();
+    if (pend == 0) snprintf(buf, sizeof(buf), "Tudo enviado");
+    else snprintf(buf, sizeof(buf), pend == 1 ? "1 nota por enviar" : "%d notas por enviar", pend);
+    gfx_text_aligned(98, &font_medium, buf, GFX_CENTER, GFX_BLACK);
+
+    fmt_duration(dur, sizeof(dur), recorder_remaining_s());
+    snprintf(buf, sizeof(buf), "Cabem ~%s", dur);
+    gfx_text_aligned(122, &font_small, buf, GFX_CENTER, GFX_BLACK);
+
+    gfx_hline(0, 144, EPD_W, GFX_BLACK);
+    int64_t now_ms = esp_timer_get_time() / 1000;
+    if (s_msg[0] && now_ms < s_msg_until) {
+        gfx_fill_rect(0, 145, EPD_W, 34, GFX_BLACK);
+        gfx_text_aligned(153, &font_medium, s_msg, GFX_CENTER, GFX_WHITE);
+    } else {
+        s_msg[0] = 0;
+        rec_meta_t last;
+        if (recq_latest(&last)) {
+            char when[32] = "";
+            if (last.started > 0) {
+                time_t t = last.started;
+                struct tm l;
+                localtime_r(&t, &l);
+                snprintf(when, sizeof(when), "%d/%d %02d:%02d", l.tm_mday, l.tm_mon + 1, l.tm_hour, l.tm_min);
+            }
+            int s = last.dur_ms / 1000;
+            snprintf(buf, sizeof(buf), "Última: %s · %d:%02d", when, s / 60, s % 60);
+        } else {
+            snprintf(buf, sizeof(buf), "Ainda sem notas");
+        }
+        gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
+    }
+    gfx_text_aligned(183, &font_small, "PWR gravar · BOOT menu", GFX_CENTER, GFX_BLACK);
+}
+
+static void draw_tasks(void)
+{
+    gfx_clear(GFX_WHITE);
+    top_bar("Tarefas");
+    gfx_text_wrap(6, 30, 188, 6, &font_small,
+                  "Ainda sem tarefas.\n\nAs tarefas extraídas das tuas notas chegam do servidor "
+                  "quando houver sincronização (Fase 5).",
+                  GFX_BLACK);
+    gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
+}
+
+static void draw_help(void)
+{
+    static const char *lines[][2] = {
+        { "PWR", "gravar / parar" },
+        { "BOOT", "ecrã seguinte" },
+        { "BOOT 2s", "sincronizar" },
+        { "PWR 5s", "dormir" },
+        { "PWR+BOOT 10s", "repor fábrica" },
+    };
+    gfx_clear(GFX_WHITE);
+    top_bar("Ajuda");
+    for (int i = 0; i < 5; i++) {
+        int y = 26 + i * 29;
+        gfx_text(6, y, &font_medium, lines[i][0], GFX_BLACK);
+        gfx_text(6, y + 15 - 1, &font_small, lines[i][1], GFX_BLACK);
+    }
+    gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
+}
+
+static void draw_audio(recorder_state_t st)
+{
+    char buf[40], dur[16];
+    bool rec = st != RECORDER_PLAYING;
+    gfx_clear(GFX_WHITE);
+    gfx_fill_rect(0, 0, EPD_W, 34, GFX_BLACK);
+    if (rec) {
+        for (int dy = -7; dy <= 7; dy++)
+            for (int dx = -7; dx <= 7; dx++)
+                if (dx * dx + dy * dy <= 49) gfx_pixel(20 + dx, 17 + dy, GFX_WHITE);
+    }
+    const char *title = st == RECORDER_FINISHING ? "A GUARDAR" : rec ? "A GRAVAR" : "A OUVIR";
+    gfx_text(rec ? 36 : 10, 7, &font_medium, title, GFX_WHITE);
+    if (rec) {
+        int w = gfx_text_width(&font_small, recorder_target());
+        gfx_text(EPD_W - 6 - w, 10, &font_small, recorder_target(), GFX_WHITE);
+    }
+
+    int s = (int)recorder_elapsed_s();
+    if (s >= 3600) snprintf(buf, sizeof(buf), "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
+    else snprintf(buf, sizeof(buf), "%02d:%02d", s / 60, s % 60);
+    gfx_text_aligned(50, &font_big, buf, GFX_CENTER, GFX_BLACK);
+    if (rec) {
+        fmt_duration(dur, sizeof(dur), recorder_remaining_s());
+        snprintf(buf, sizeof(buf), "cabem mais ~%s", dur);
+        gfx_text_aligned(104, &font_small, buf, GFX_CENTER, GFX_BLACK);
+    }
+
+    int lvl = recorder_level();
+    gfx_rect(10, 128, 180, 18, GFX_BLACK);
+    gfx_fill_rect(12, 130, 176 * lvl / 100, 14, GFX_BLACK);
+    for (int x = 10; x <= 190; x += 30) gfx_vline(x, 147, 4, GFX_BLACK);
+
+    gfx_text_aligned(176, &font_small, rec ? "PWR para parar" : "BOOT para parar", GFX_CENTER, GFX_BLACK);
+}
+
+void ui_render(screen_t screen)
+{
+    recorder_state_t st = recorder_state();
+    int mode = st != RECORDER_IDLE ? 100 + (st == RECORDER_PLAYING) : screen;
+    if (st != RECORDER_IDLE) draw_audio(st);
+    else if (screen == SCREEN_TASKS) draw_tasks();
+    else if (screen == SCREEN_HELP) draw_help();
+    else draw_home();
+    // Refresh completo ao entrar/sair do ecrã de gravação (limpa fantasmas);
+    // entre ecrãs do menu chega o parcial.
+    bool full = (mode >= 100) != (s_last_mode >= 100) || s_last_mode < 0;
+    s_last_mode = mode;
+    show(full);
+}
+
+void ui_sleep_screen(void)
+{
+    gfx_clear(GFX_WHITE);
+    top_bar("A dormir");
+    gfx_text_aligned(70, &font_medium, "A dormir", GFX_CENTER, GFX_BLACK);
+    gfx_text_aligned(100, &font_small, "PWR acorda", GFX_CENTER, GFX_BLACK);
+    int pend = recq_pending_count();
+    if (pend) {
+        char buf[32];
+        snprintf(buf, sizeof(buf), "%d por enviar", pend);
+        gfx_text_aligned(130, &font_small, buf, GFX_CENTER, GFX_BLACK);
+    }
+    show(true);
+    s_last_mode = -1;
+}
