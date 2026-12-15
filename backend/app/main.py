@@ -67,7 +67,7 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
         if start_worker:
             worker.stop()
 
-    app = FastAPI(title="gravador-eink backend", version="0.4.0", lifespan=lifespan)
+    app = FastAPI(title="gravador-eink backend", version="0.5.0", lifespan=lifespan)
     app.state.db, app.state.worker, app.state.settings = db, worker, s
 
     def check_token(authorization: str | None):

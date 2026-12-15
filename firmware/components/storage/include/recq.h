@@ -33,13 +33,18 @@ esp_err_t recq_init(void);
 // Creates a new recording (state REC_RECORDING) in the given directory.
 esp_err_t recq_create(const char *dir, int64_t started_utc, rec_meta_t *out);
 esp_err_t recq_save(const rec_meta_t *m);
-// Deletes a recording (WAV + meta). Normally only after the backend confirmed it.
+// Oldest recording not yet confirmed by the backend (PENDING or SENT). false if none.
+bool recq_oldest_pending(rec_meta_t *out);
+// The backend confirmed the upload: marks it CONFIRMED and deletes the audio. The small
+// .meta of the last few confirmed notes is kept for the home screen.
+esp_err_t recq_confirm(rec_meta_t *m);
+// Deletes a recording (WAV + meta).
 esp_err_t recq_delete(const rec_meta_t *m);
 void recq_wav_path(const rec_meta_t *m, char *buf, size_t len);
 // Number of recordings not yet confirmed (PENDING + SENT), across all directories.
 int recq_pending_count(void);
 // Iterates over all recordings; return false from the callback to stop.
 void recq_foreach(bool (*cb)(const rec_meta_t *m, void *arg), void *arg);
-// Most recently created recording (for playback/serial dump). false if none.
-bool recq_latest(rec_meta_t *out);
+// Most recently created recording. with_audio skips confirmed ones (audio deleted).
+bool recq_latest(rec_meta_t *out, bool with_audio);
 const char *recq_state_name(rec_state_t s);

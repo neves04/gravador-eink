@@ -23,3 +23,7 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=6144
 
 # Keep audio flowing while the cache is disabled (internal flash writes)
 CONFIG_I2S_ISR_IRAM_SAFE=y
+
+# Wi-Fi/lwIP buffers in PSRAM where possible: internal RAM stays free for audio DMA
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y
+CONFIG_ESP_HTTP_CLIENT_ENABLE_HTTPS=n

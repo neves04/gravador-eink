@@ -7,6 +7,7 @@
 #include "recorder.h"
 #include "recq.h"
 #include "storage.h"
+#include "sync.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -60,11 +61,22 @@ static void top_bar(const char *title)
     }
     int w = gfx_text_width(&font_small, buf);
     gfx_text(EPD_W - 3 - w, 1, &font_small, buf, GFX_BLACK);
-    // Wi-Fi does not exist yet (phase 5): crossed-out icon.
+    // Wi-Fi: full bars online, one bar connecting, outline when off, crossed on error,
+    // nothing when not configured.
     int x = EPD_W - 3 - w - 22;
-    for (int i = 0; i < 3; i++) gfx_fill_rect(x + i * 5, 12 - i * 3, 3, 3 + i * 3, GFX_BLACK);
-    gfx_hline(x - 1, 15, 15, GFX_BLACK);
-    gfx_hline(x - 1, 16, 15, GFX_WHITE);
+    sync_state_t st = sync_state();
+    if (sync_configured()) {
+        for (int i = 0; i < 3; i++) {
+            int bx = x + i * 5, by = 12 - i * 3, bh = 3 + i * 3;
+            bool filled = st == SYNC_ONLINE || (st == SYNC_CONNECTING && i == 0);
+            if (filled) gfx_fill_rect(bx, by, 3, bh, GFX_BLACK);
+            else gfx_rect(bx, by, 3, bh, GFX_BLACK);
+        }
+        if (st == SYNC_ERROR) {
+            gfx_hline(x - 1, 15, 15, GFX_BLACK);
+            gfx_hline(x - 1, 16, 15, GFX_WHITE);
+        }
+    }
     gfx_hline(0, 18, EPD_W, GFX_BLACK);
 }
 
@@ -101,10 +113,19 @@ static void draw_home(void)
     if (s_msg[0] && now_ms < s_msg_until) {
         gfx_fill_rect(0, 145, EPD_W, 34, GFX_BLACK);
         gfx_text_aligned(153, &font_medium, s_msg, GFX_CENTER, GFX_WHITE);
+    } else if (sync_uploading() > 0) {
+        s_msg[0] = 0;
+        int n = sync_uploading();
+        snprintf(buf, sizeof(buf), n == 1 ? "A enviar 1 nota..." : "A enviar %d notas...", n);
+        gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
+    } else if (sync_state() == SYNC_ERROR && pend > 0 && sync_last_error()) {
+        s_msg[0] = 0;
+        snprintf(buf, sizeof(buf), "Por enviar: %s", sync_last_error());
+        gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
     } else {
         s_msg[0] = 0;
         rec_meta_t last;
-        if (recq_latest(&last)) {
+        if (recq_latest(&last, false)) {
             char when[32] = "";
             if (last.started > 0) {
                 time_t t = last.started;
@@ -128,7 +149,7 @@ static void draw_tasks(void)
     top_bar("Tarefas");
     gfx_text_wrap(6, 30, 188, 6, &font_small,
                   "Ainda sem tarefas.\n\nAs tarefas extraídas das tuas notas chegam do servidor "
-                  "quando houver sincronização (Fase 5).",
+                  "depois de processadas no servidor (Fase 6).",
                   GFX_BLACK);
     gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
 }

@@ -175,7 +175,14 @@ static void recover_dir(const char *dir)
         snprintf(m.dir, sizeof(m.dir), "%s", dir);
         snprintf(m.id, sizeof(m.id), "%.*s", (int)(n - 5), e->d_name);
         path_of(&m, "meta", b, sizeof(b));
-        if (!parse_meta(b, &m) || m.state != REC_RECORDING) continue;
+        if (!parse_meta(b, &m)) continue;
+        if (m.state == REC_CONFIRMED) {
+            // Crash between confirming and deleting the audio: finish the job.
+            path_of(&m, "wav", a, sizeof(a));
+            if (unlink(a) == 0) fixed++;
+            continue;
+        }
+        if (m.state != REC_RECORDING) continue;
         path_of(&m, "wav", a, sizeof(a));
         m.bytes = wav_repair(a);
         m.dur_ms = (uint64_t)m.bytes * 1000 / 32000;
@@ -265,6 +272,87 @@ esp_err_t recq_delete(const rec_meta_t *m)
 typedef struct {
     rec_meta_t best;
     bool found;
+    int confirmed;
+    uint32_t keep_from;  // confirmed entries with seq < keep_from are pruned
+} scan_t;
+
+static bool oldest_pending_cb(const rec_meta_t *m, void *arg)
+{
+    scan_t *s = arg;
+    if ((m->state == REC_PENDING || m->state == REC_SENT) &&
+        (!s->found || m->seq < s->best.seq)) {
+        s->best = *m;
+        s->found = true;
+    }
+    return true;
+}
+
+bool recq_oldest_pending(rec_meta_t *out)
+{
+    scan_t s = { 0 };
+    recq_foreach(oldest_pending_cb, &s);
+    if (s.found) *out = s.best;
+    return s.found;
+}
+
+#define KEEP_CONFIRMED 5
+
+static bool confirmed_seq_cb(const rec_meta_t *m, void *arg)
+{
+    uint32_t *seqs = arg;  // seqs[0..KEEP_CONFIRMED-1]: highest confirmed seqs seen
+    if (m->state != REC_CONFIRMED) return true;
+    for (int i = 0; i < KEEP_CONFIRMED; i++) {
+        if (m->seq > seqs[i]) {
+            memmove(&seqs[i + 1], &seqs[i], (KEEP_CONFIRMED - 1 - i) * sizeof(uint32_t));
+            seqs[i] = m->seq;
+            break;
+        }
+    }
+    return true;
+}
+
+typedef struct {
+    uint32_t below;
+    rec_meta_t list[16];
+    int n;
+} prune_t;
+
+static bool prune_cb(const rec_meta_t *m, void *arg)
+{
+    prune_t *p = arg;
+    if (m->state == REC_CONFIRMED && m->seq < p->below && p->n < 16) p->list[p->n++] = *m;
+    return true;
+}
+
+esp_err_t recq_confirm(rec_meta_t *m)
+{
+    // Meta first, then the audio: after a crash in between, recovery sees
+    // CONFIRMED with a leftover WAV and deletes it; the note is never re-sent.
+    m->state = REC_CONFIRMED;
+    esp_err_t err = recq_save(m);
+    if (err != ESP_OK) return err;
+    char w[64];
+    path_of(m, "wav", w, sizeof(w));
+    unlink(w);
+
+    // Only a few confirmed metas are kept (for "last note" on screen).
+    uint32_t seqs[KEEP_CONFIRMED] = { 0 };
+    recq_foreach(confirmed_seq_cb, seqs);
+    static prune_t p;
+    p.below = seqs[KEEP_CONFIRMED - 1];
+    p.n = 0;
+    if (p.below) recq_foreach(prune_cb, &p);
+    for (int i = 0; i < p.n; i++) {
+        path_of(&p.list[i], "meta", w, sizeof(w));
+        unlink(w);
+    }
+    return ESP_OK;
+}
+
+typedef struct {
+    rec_meta_t best;
+    bool found;
+    bool with_audio;
 } latest_t;
 
 static uint32_t seq_of(const rec_meta_t *m)
@@ -277,6 +365,7 @@ static uint32_t seq_of(const rec_meta_t *m)
 static bool latest_cb(const rec_meta_t *m, void *arg)
 {
     latest_t *l = arg;
+    if (l->with_audio && m->state == REC_CONFIRMED) return true;
     if (!l->found || seq_of(m) > seq_of(&l->best)) {
         l->best = *m;
         l->found = true;
@@ -284,9 +373,9 @@ static bool latest_cb(const rec_meta_t *m, void *arg)
     return true;
 }
 
-bool recq_latest(rec_meta_t *out)
+bool recq_latest(rec_meta_t *out, bool with_audio)
 {
-    latest_t l = { .found = false };
+    latest_t l = { .found = false, .with_audio = with_audio };
     recq_foreach(latest_cb, &l);
     if (l.found) *out = l.best;
     return l.found;

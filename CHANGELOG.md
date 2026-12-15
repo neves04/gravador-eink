@@ -6,8 +6,22 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
-### Planned
-- Phase 5: Wi-Fi and automatic upload from the device to the backend.
+## [0.5.0] - 2026-12-15
+
+Phase 5: device ↔ server sync.
+
+### Added
+- Wi-Fi station brought up only for uploads; settings in NVS, set from the console
+  (`wifi`, `server`, `token`, `net`, `sync`).
+- Automatic upload of pending notes (oldest first, streamed, SHA-256): the audio is
+  deleted only when the server echoes the same checksum; failures back off from 15 s to
+  15 min; a recording pauses any upload in progress; BOOT long syncs now.
+- Device clock set from the backend (no internet needed), also right after a boot
+  without a valid time.
+- Screen shows the real Wi-Fi state, upload progress and the last sync error.
+
+### Fixed
+- `wifi` console command no longer triggers a connection before the password is saved.
 
 ## [0.4.0] - 2026-12-15
 
@@ -46,6 +60,7 @@ Phases 1–3: firmware bring-up, audio and persistent recording.
 - I2C bus disturbed and RTC oscillator-stop flag set after a chip reset: the codec
   power rail is now kept on and latched (see `docs/hardware.md`).
 
-[Unreleased]: ../../compare/v0.4.0...HEAD
+[Unreleased]: ../../compare/v0.5.0...HEAD
+[0.5.0]: ../../compare/v0.4.0...v0.5.0
 [0.4.0]: ../../compare/v0.3.0...v0.4.0
 [0.3.0]: ../../src/tag/v0.3.0

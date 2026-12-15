@@ -15,6 +15,9 @@
 #include "recorder.h"
 #include "recq.h"
 #include "storage.h"
+#include "sync.h"
+#include "netcfg.h"
+#include "wifi.h"
 
 #include <stdlib.h>
 #include "driver/usb_serial_jtag.h"
@@ -116,7 +119,7 @@ static bool write_all(const void *data, size_t len)
 static int cmd_wav(int argc, char **argv)
 {
     rec_meta_t m;
-    if (recorder_state() == RECORDER_RECORDING || !recq_latest(&m)) {
+    if (recorder_state() == RECORDER_RECORDING || !recq_latest(&m, true)) {
         printf("=====WAV-NONE===== (no recording, or still recording)\n");
         return 1;
     }
@@ -211,6 +214,84 @@ static int cmd_list(int argc, char **argv)
     return 0;
 }
 
+static int set_net(const char *key, const char *value, const char *label, bool secret)
+{
+    esp_err_t err = netcfg_set(key, value);
+    if (err != ESP_OK) {
+        printf("cannot save %s: %s\n", label, esp_err_to_name(err));
+        return 1;
+    }
+    if (secret || !value[0]) printf("%s %s\n", label, value[0] ? "saved" : "cleared");
+    else printf("%s = %s\n", label, value);
+    return 0;
+}
+
+static int cmd_wifi(int argc, char **argv)
+{
+    if (argc < 2 || argc > 3) {
+        printf("usage: wifi <ssid> [password]   (quote names with spaces: wifi \"My Net\" pass)\n");
+        return 1;
+    }
+    // Both values are saved before the sync task re-reads them, so it never tries the
+    // new network with the old (or no) password.
+    int rc = set_net("ssid", argv[1], "Wi-Fi network", false) ||
+             set_net("pass", argc == 3 ? argv[2] : "", "Wi-Fi password", true);
+    sync_reload_config();
+    return rc;
+}
+
+static int cmd_server(int argc, char **argv)
+{
+    if (argc != 2 || (strncmp(argv[1], "http://", 7) && strncmp(argv[1], "https://", 8))) {
+        printf("usage: server http://<host>:<port>\n");
+        return 1;
+    }
+    int rc = set_net("server", argv[1], "server", false);
+    sync_reload_config();
+    return rc;
+}
+
+static int cmd_token(int argc, char **argv)
+{
+    if (argc != 2) {
+        printf("usage: token <DEVICE_TOKEN from the backend .env>\n");
+        return 1;
+    }
+    int rc = set_net("token", argv[1], "token", true);
+    sync_reload_config();
+    return rc;
+}
+
+static int cmd_net(int argc, char **argv)
+{
+    static const char *states[] = { "off", "connecting", "online", "error" };
+    netcfg_t c;
+    netcfg_load(&c);
+    printf("device id: %s\n", wifi_device_id());
+    printf("Wi-Fi:     %s (password %s)\n", c.ssid[0] ? c.ssid : "(not set)", c.pass[0] ? "set" : "not set");
+    printf("server:    %s\n", c.server[0] ? c.server : "(not set)");
+    printf("token:     %s\n", c.token[0] ? "set" : "not set");
+    const char *err = sync_last_error();
+    printf("state:     %s%s%s\n", states[sync_state()], err ? " - " : "", err ? err : "");
+    if (wifi_is_up()) printf("RSSI:      %d dBm\n", wifi_rssi());
+    int64_t ok = sync_last_ok();
+    if (ok) {
+        char buf[32];
+        time_t t = ok;
+        strftime(buf, sizeof(buf), "%Y-%m-%d %H:%M:%S", localtime(&t));
+        printf("last sync: %s\n", buf);
+    }
+    printf("pending:   %d\n", recq_pending_count());
+    return 0;
+}
+
+static int cmd_sync(int argc, char **argv)
+{
+    sync_kick(true);
+    printf("sync requested; watch the log or run 'net'\n");
+    return 0;
+}
+
 typedef struct {
     const char *id;
     rec_meta_t list[32];
@@ -280,6 +361,11 @@ void console_start(void)
         { .command = "list", .help = "List recordings and their state", .func = cmd_list },
         { .command = "wav", .help = "Send the latest recording (use tools/wav_dump.py)", .func = cmd_wav },
         { .command = "del", .help = "Delete recordings: del <id> | del all yes", .func = cmd_del },
+        { .command = "wifi", .help = "Set Wi-Fi: wifi <ssid> [password]", .func = cmd_wifi },
+        { .command = "server", .help = "Set backend URL: server http://<host>:<port>", .func = cmd_server },
+        { .command = "token", .help = "Set the device token: token <token>", .func = cmd_token },
+        { .command = "net", .help = "Show network settings and sync state", .func = cmd_net },
+        { .command = "sync", .help = "Sync now", .func = cmd_sync },
         { .command = "reboot", .help = "Reboot the device", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) esp_console_cmd_register(&cmds[i]);
