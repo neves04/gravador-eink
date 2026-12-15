@@ -54,7 +54,7 @@ firmware/                 ESP-IDF 5.5 (C)
   components/storage/     microSD/flash, streaming WAV writer, persistent queue with recovery
   main/                   recorder, e-ink UI, serial console
   tools/                  idf.sh / esptool.sh (native or Docker), wav_dump.py, gen_font.py
-backend/                  FastAPI (from phase 4)
+backend/                  FastAPI + SQLite; talks to external Whisper (Wyoming) and Ollama
 docs/hardware.md          verified pinout and hardware notes
 ```
 
@@ -130,7 +130,7 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 | 1. Bring-up (display, RTC, sensor, buttons, battery, sleep) | ✅ tested on hardware |
 | 2. ES8311 audio (record, play, WAV export) | ✅ tested on hardware |
 | 3. Persistent recording (microSD/flash), queue, UI | ✅ tested on hardware |
-| 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | to do |
+| 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | ✅ tested against the real Whisper server; deployment on the server pending |
 | 5. Device ↔ server sync | to do |
 | 6. Ollama enrichment, Markdown export, full dashboard | to do |
 | 7. Power management, Wi-Fi setup portal, OTA | OTA partitions already in place |

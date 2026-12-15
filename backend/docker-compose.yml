@@ -1,0 +1,10 @@
+services:
+  gravador:
+    build: .
+    image: gravador-backend:latest
+    restart: unless-stopped
+    env_file: .env
+    ports:
+      - "${PORT:-8000}:8000"
+    volumes:
+      - ./data:/data
