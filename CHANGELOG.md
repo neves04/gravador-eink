@@ -6,6 +6,8 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-15
+
 Phase 5: device ↔ server sync.
 
 ### Added
@@ -58,6 +60,7 @@ Phases 1–3: firmware bring-up, audio and persistent recording.
 - I2C bus disturbed and RTC oscillator-stop flag set after a chip reset: the codec
   power rail is now kept on and latched (see `docs/hardware.md`).
 
-[Unreleased]: ../../compare/v0.4.0...HEAD
+[Unreleased]: ../../compare/v0.5.0...HEAD
+[0.5.0]: ../../compare/v0.4.0...v0.5.0
 [0.4.0]: ../../compare/v0.3.0...v0.4.0
 [0.3.0]: ../../src/tag/v0.3.0
