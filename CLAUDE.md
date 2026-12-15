@@ -20,3 +20,15 @@
 - `CLAUDE.local.md` (git-ignored) holds private details: remote address, LAN hosts and
   ports of the Whisper/Ollama servers. Never copy them into tracked files; tracked files
   use generic examples only.
+
+## Workflow
+
+- `main` always builds and contains only tested work. New work goes on a branch
+  (`feat/…`, `fix/…`, `docs/…`) and reaches `main` through a pull request on Forgejo.
+- Commit messages: imperative subject ≤ 72 characters, body explaining why.
+- Versions follow SemVer; before 1.0 the minor number is the project phase. A finished
+  and hardware-tested phase gets an annotated tag `vX.Y.Z`, a `CHANGELOG.md` entry and a
+  Forgejo release (firmware binaries attached).
+- Bump `PROJECT_VER` in `firmware/CMakeLists.txt` and the FastAPI `version` in
+  `backend/app/main.py` together with the tag.
+- Track planned work and known problems as Forgejo issues, grouped by milestone (phase).
