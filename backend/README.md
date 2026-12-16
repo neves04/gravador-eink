@@ -121,6 +121,12 @@ tools/simulate_device.py --seconds 5 --drop-at 30000   # connection drops mid-up
 tools/simulate_device.py --seconds 2 --bad-checksum    # must be refused with 422
 ```
 
+## README screenshots
+
+`tools/demo_screenshots.py` fills a throw-away backend with invented example notes and
+writes `docs/images/{dashboard,note,settings}.png` with a headless Chromium-based browser
+and ImageMagick. Never take README screenshots from a real installation.
+
 ## Development
 
 ```bash
