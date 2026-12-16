@@ -322,6 +322,10 @@ Partitions (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2.5 MB each, `storage
 
 ## Credits and licenses
 
+- Inspiration: Paul Lagier's video
+  [I Built a Minimalist AI Note Device](https://www.youtube.com/watch?v=3t0k7E7WiOQ). That
+  build relies on external AI APIs; this project set out to do the same job entirely on
+  your own network instead. Nothing from the video (code, design or assets) was used.
 - Code: [MIT](LICENSE).
 - Pinout and boot order checked against Waveshare's official examples. Those examples
   have no explicit license, so **no code was copied**: the drivers were written from the
