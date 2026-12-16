@@ -23,10 +23,23 @@ class Settings:
     whisper_timeout_base_s: float = field(default_factory=lambda: float(_env("WHISPER_TIMEOUT_BASE_S", "600")))
     whisper_timeout_factor: float = field(default_factory=lambda: float(_env("WHISPER_TIMEOUT_FACTOR", "1.0")))
 
-    # External Ollama server (used from phase 6).
+    # External Ollama server. Without OLLAMA_URL notes stop at "transcribed".
     ollama_url: str = field(default_factory=lambda: _env("OLLAMA_URL", ""))
     ollama_model: str = field(default_factory=lambda: _env("OLLAMA_MODEL", ""))
+    # Must match the context the model is loaded with on the server, or Ollama reloads it.
     ollama_num_ctx: int = field(default_factory=lambda: int(_env("OLLAMA_NUM_CTX", "16384")))
+    ollama_timeout_s: float = field(default_factory=lambda: float(_env("OLLAMA_TIMEOUT_S", "600")))
+
+    # Dashboard login (HTTP Basic, any user name). Falls back to DEVICE_TOKEN if unset.
+    dashboard_password: str = field(default_factory=lambda: _env("DASHBOARD_PASSWORD", ""))
+    # Time zone for dates in the dashboard and in Markdown file names.
+    timezone: str = field(default_factory=lambda: _env("TIMEZONE", "Europe/Lisbon"))
+    # Markdown export (one file per note); point Obsidian or a file share at it.
+    notes_dir_env: str = field(default_factory=lambda: _env("NOTES_DIR", ""))
+
+    @property
+    def notes_dir(self) -> Path:
+        return Path(self.notes_dir_env) if self.notes_dir_env else self.data_dir / "notes"
 
     @property
     def audio_dir(self) -> Path:

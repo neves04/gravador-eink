@@ -11,8 +11,10 @@
 #include "ui.h"
 #include "wifi.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <sys/time.h>
 #include <time.h>
 #include "esp_log.h"
@@ -24,6 +26,9 @@ static const int BACKOFF_S[] = { 15, 30, 60, 120, 300, 600, 900 };
 #define IDLE_CHECK_S     (15 * 60)  // periodic retry while notes are pending
 #define WIFI_TIMEOUT_MS  20000
 #define CLOCK_SLACK_S    5
+#define TASKS_MAX        10
+#define TASKS_AFTER_S    120   // summaries take a while: fetch tasks again after uploading,
+#define TASKS_FOLLOWUPS  5     // ...every 2 min while the server is busy, at most 5 times
 
 static TaskHandle_t s_task;
 static netcfg_t s_cfg;
@@ -33,6 +38,9 @@ static volatile int64_t s_last_ok;
 static volatile int s_left;
 static volatile bool s_force, s_stop, s_reload;
 static int s_failures;
+static int s_sent_last;    // notes uploaded by the last run
+static int s_server_busy;  // notes still being processed on the server at the last run
+static int s_followups;    // follow-up task fetches left
 
 sync_state_t sync_state(void) { return s_state; }
 bool sync_configured(void) { return netcfg_complete(&s_cfg); }
@@ -90,6 +98,34 @@ static void sync_clock(int64_t server_time)
     }
 }
 
+// Fetches the open tasks and replaces the cached file (atomically).
+static void fetch_tasks(void)
+{
+    static char buf[TASKS_MAX * 400];
+    int n, http;
+    esp_err_t err = sync_get_tasks(s_cfg.server, s_cfg.token, TASKS_MAX, buf, sizeof(buf), &n, &http);
+    if (http == 404) {  // server without summaries (no Ollama, older version): no tasks
+        if (unlink(SYNC_TASKS_FILE) == 0) g_app.redraw = true;
+        return;
+    }
+    if (err != ESP_OK || http != 200) {
+        ESP_LOGW(TAG, "could not fetch tasks (HTTP %d)", http);
+        return;
+    }
+    FILE *f = fopen(SYNC_TASKS_FILE ".tmp", "w");
+    if (!f) return;
+    bool ok = fputs(buf, f) >= 0;
+    ok = (fclose(f) == 0) && ok;
+    if (ok) {
+        unlink(SYNC_TASKS_FILE);
+        ok = rename(SYNC_TASKS_FILE ".tmp", SYNC_TASKS_FILE) == 0;
+    }
+    if (ok) {
+        ESP_LOGI(TAG, "%d open task(s)", n);
+        g_app.redraw = true;
+    }
+}
+
 // Uploads one note. Returns false when the run should stop (error or abort).
 static bool upload_one(rec_meta_t *m)
 {
@@ -138,6 +174,8 @@ static bool upload_one(rec_meta_t *m)
 // One sync run. Returns true on success (queue emptied or nothing to do).
 static bool run(bool force)
 {
+    s_sent_last = 0;
+    s_server_busy = 0;
     if (!netcfg_complete(&s_cfg)) {
         set_state(SYNC_OFF, force ? "Wi-Fi por configurar" : NULL);
         return true;
@@ -170,6 +208,7 @@ static bool run(bool force)
         return false;
     }
     sync_clock(st.server_time);
+    s_server_busy = st.server_busy;
 
     bool ok = true;
     int sent = 0;
@@ -181,6 +220,8 @@ static bool run(bool force)
         if (ok) sent++;
     }
     s_left = 0;
+    if (ok) fetch_tasks();
+    s_sent_last = sent;
     wifi_down();
     if (ok) {
         s_last_ok = time(NULL);
@@ -211,6 +252,14 @@ static void task(void *arg)
         if (run(force)) {
             s_failures = 0;
             wait = pdMS_TO_TICKS(IDLE_CHECK_S * 1000);
+            if (s_sent_last > 0) s_followups = TASKS_FOLLOWUPS;
+            // Come back for the tasks of the notes just sent, while the server is still
+            // working on them (it may have a queue of other notes first).
+            if (s_followups > 0 && (s_sent_last > 0 || s_server_busy > 0)) {
+                s_followups--;
+                s_force = true;
+                wait = pdMS_TO_TICKS(TASKS_AFTER_S * 1000);
+            }
         } else {
             int n = sizeof(BACKOFF_S) / sizeof(BACKOFF_S[0]);
             int delay = BACKOFF_S[s_failures < n ? s_failures : n - 1];

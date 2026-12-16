@@ -1,26 +1,27 @@
 """HTTP API. The device uploads each recording with PUT and deletes its local copy
 only after the response confirms the same SHA-256 it computed itself."""
-import base64
 import hashlib
 import hmac
-import html
+import json
 import logging
 import os
 import re
 import threading
 import uuid
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
 
 from fastapi import FastAPI, Header, HTTPException, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from starlette.concurrency import run_in_threadpool
 
 from . import wav
 from .config import Settings
+from .dashboard import make_router
 from .db import DB, now
+from .llm import OllamaClient
+from .ops import Busy, NoteOps
 from .whisper_client import WhisperClient
-from .worker import Transcriber, Worker
+from .worker import Summarizer, Transcriber, Worker
 
 log = logging.getLogger("api")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,39}$")
@@ -30,8 +31,10 @@ MIN_TOKEN_LEN = 16
 
 def public(rec: dict, full: bool = False) -> dict:
     keys = ("id", "device_id", "sha256", "bytes", "duration_s", "recorded_at", "received_at",
-            "status", "attempts", "next_attempt_at", "error", "transcribed_at")
-    out = {k: rec[k] for k in keys}
+            "status", "attempts", "next_attempt_at", "error", "transcribed_at",
+            "title", "kind", "summarized_at")
+    out = {k: rec.get(k) for k in keys}
+    out["note"] = json.loads(rec["note_json"]) if rec.get("note_json") else None
     if full or rec["transcript"] is None or len(rec["transcript"]) <= 300:
         out["transcript"] = rec["transcript"]
     else:
@@ -39,8 +42,11 @@ def public(rec: dict, full: bool = False) -> dict:
     return out
 
 
+_NO_LLM = object()
+
+
 def create_app(settings: Settings | None = None, transcriber: Transcriber | None = None,
-               start_worker: bool = True) -> FastAPI:
+               start_worker: bool = True, summarizer: Summarizer | None | object = _NO_LLM) -> FastAPI:
     s = settings or Settings()
     if len(s.device_token) < MIN_TOKEN_LEN:
         raise SystemExit(f"DEVICE_TOKEN must be set (at least {MIN_TOKEN_LEN} characters); "
@@ -55,8 +61,20 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
             raise SystemExit("WHISPER_HOST must be set (the Wyoming Whisper server)")
         transcriber = WhisperClient(s.whisper_host, s.whisper_port, s.whisper_language,
                                     s.whisper_timeout_base_s, s.whisper_timeout_factor)
+    if summarizer is _NO_LLM:  # not injected (tests): build it from the settings
+        summarizer = None
+        if s.ollama_url:
+            if not s.ollama_model:
+                raise SystemExit("OLLAMA_MODEL must be set when OLLAMA_URL is")
+            summarizer = OllamaClient(s.ollama_url, s.ollama_model, s.ollama_num_ctx, s.ollama_timeout_s)
+        else:
+            log.warning("OLLAMA_URL not set: notes will be transcribed but not summarised")
+    s.notes_dir.mkdir(parents=True, exist_ok=True)
+    if not s.dashboard_password:
+        log.warning("DASHBOARD_PASSWORD not set: the dashboard uses DEVICE_TOKEN as password")
     db = DB(s.db_path)
-    worker = Worker(db, s, transcriber)
+    worker = Worker(db, s, transcriber, summarizer)
+    ops = NoteOps(db, s, worker)
     finalize_lock = threading.Lock()
 
     @asynccontextmanager
@@ -67,8 +85,9 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
         if start_worker:
             worker.stop()
 
-    app = FastAPI(title="gravador-eink backend", version="0.5.0", lifespan=lifespan)
+    app = FastAPI(title="gravador-eink backend", version="0.6.0", lifespan=lifespan)
     app.state.db, app.state.worker, app.state.settings = db, worker, s
+    app.include_router(make_router(db, s, worker, ops))
 
     def check_token(authorization: str | None):
         expected = f"Bearer {s.device_token}"
@@ -161,48 +180,50 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
         return FileResponse(s.audio_dir / f"{rec_id}.wav", media_type="audio/wav")
 
     @app.post("/api/v1/recordings/{rec_id}/retry")
-    def retry(rec_id: str, authorization: str | None = Header(None)):
-        """Puts a recording back in the queue now (after an error, or to redo it)."""
+    def retry(rec_id: str, stage: str = "transcript", authorization: str | None = Header(None)):
+        """Runs a stage again now: stage=transcript (default) or stage=summary."""
         check_token(authorization)
-        rec = db.get(rec_id)
+        if stage not in ("transcript", "summary"):
+            raise HTTPException(400, "stage must be transcript or summary")
+        try:
+            rec = ops.redo(rec_id, stage)
+        except Busy:
+            raise HTTPException(409, "being processed right now")
         if not rec:
             raise HTTPException(404, "not found")
-        if rec["status"] == "transcribing":
-            raise HTTPException(409, "being transcribed right now")
-        db.update(rec_id, status="queued", attempts=0, next_attempt_at=0, error=None)
-        worker.notify()
-        return public(db.get(rec_id))
+        return public(rec)
+
+    @app.delete("/api/v1/recordings/{rec_id}", status_code=204)
+    def delete_recording(rec_id: str, authorization: str | None = Header(None)):
+        check_token(authorization)
+        try:
+            if not ops.delete(rec_id):
+                raise HTTPException(404, "not found")
+        except Busy:
+            raise HTTPException(409, "being processed right now")
+
+    @app.get("/api/v1/tasks")
+    def list_tasks(open: bool = True, limit: int = 50, authorization: str | None = Header(None)):
+        """Tasks from the summaries, newest notes first (the device shows the open ones)."""
+        check_token(authorization)
+        keys = ("id", "rec_id", "text", "owner", "due", "title")
+        return [{k: t[k] for k in keys} | {"done": bool(t["done"]), "owner_inferred": bool(t["owner_inferred"])}
+                for t in db.tasks(open_only=open, limit=min(max(limit, 1), 500))]
+
+    @app.post("/api/v1/tasks/{task_id}/done")
+    def task_done(task_id: int, done: bool = True, authorization: str | None = Header(None)):
+        check_token(authorization)
+        with db.conn() as c:
+            t = c.execute("SELECT rec_id FROM tasks WHERE id = ?", (task_id,)).fetchone()
+        if not t:
+            raise HTTPException(404, "not found")
+        db.set_task_done(task_id, done)
+        worker.export(t["rec_id"])
+        return {"id": task_id, "done": done}
 
     @app.get("/api/v1/status")
     def status(authorization: str | None = Header(None)):
         check_token(authorization)
-        return {"counts": db.counts(), "time": now()}
-
-    @app.get("/", response_class=HTMLResponse)
-    def dashboard(authorization: str | None = Header(None)):
-        # Minimal read-only page until the full dashboard (phase 6). HTTP Basic auth:
-        # any user name, the device token as password.
-        ok = False
-        if authorization and authorization.startswith("Basic "):
-            try:
-                _, _, pw = base64.b64decode(authorization[6:]).decode().partition(":")
-                ok = hmac.compare_digest(pw.encode(), s.device_token.encode())
-            except Exception:  # noqa: BLE001
-                ok = False
-        if not ok:
-            return HTMLResponse("authentication required", status_code=401,
-                                headers={"WWW-Authenticate": 'Basic realm="gravador"'})
-        rows = []
-        for r in db.list(200):
-            when = datetime.fromtimestamp(r["recorded_at"] or r["received_at"], timezone.utc)
-            rows.append(
-                f"<tr><td>{when:%Y-%m-%d %H:%M}</td><td>{html.escape(r['id'])}</td>"
-                f"<td>{(r['duration_s'] or 0):.0f} s</td><td>{html.escape(r['status'])}</td>"
-                f"<td>{html.escape(r['transcript'] or r['error'] or '')}</td></tr>")
-        return ("<!doctype html><meta charset=utf-8><title>gravador</title>"
-                "<style>body{font:15px system-ui;margin:2em}td{padding:.4em;vertical-align:top;"
-                "border-bottom:1px solid #ddd}</style><h1>Notas</h1><table>"
-                "<tr><th>Hora (UTC)</th><th>ID</th><th>Duração</th><th>Estado</th><th>Transcrição</th></tr>"
-                + "".join(rows) + "</table>")
+        return {"counts": db.counts(), "time": now(), "open_tasks": len(db.tasks(limit=1000))}
 
     return app

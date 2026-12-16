@@ -119,12 +119,28 @@ def main():
     print("  confirmed: the device may now delete its local copy")
 
     if a.wait:
+        shown, deadline = False, None
         while True:
             st, rec = get(a.server, a.token, f"/api/v1/recordings/{rec_id}")
-            if rec["status"] in ("transcribed", "done", "error"):
+            if rec.get("transcript") is not None and not shown:
+                print(f"  transcribed: {rec['transcript']}")
+                shown, deadline = True, time.time() + 600
+            if rec["status"] in ("done", "error"):
                 break
+            if deadline and time.time() > deadline:
+                print("  no summary after 10 minutes (is OLLAMA_URL set? see the server log)")
+                return
             time.sleep(2)
-        print(f"  {rec['status']}: {rec.get('transcript') or rec.get('error')}")
+        if rec["status"] == "error":
+            print(f"  error: {rec.get('error')}")
+            return
+        note = rec.get("note")
+        if note:
+            print(f"  title: {note['title']} ({note['kind']})")
+            print(f"  summary: {note['summary']}")
+            for t in note["tasks"]:
+                who = f" [{t['owner']}{'?' if t['owner_inferred'] else ''}]" if t.get("owner") else ""
+                print(f"  task: {t['text']}{who}{' (' + t['due'] + ')' if t.get('due') else ''}")
 
 
 if __name__ == "__main__":

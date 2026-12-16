@@ -6,6 +6,33 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
+Phase 6: summaries, Markdown export, dashboard.
+
+### Added
+- Backend: Ollama step after transcription (JSON Schema output validated with Pydantic,
+  one retry): title, kind (note, meeting, call…), summary, participants, key points,
+  decisions, tasks with owner and due date, open questions, tags.
+- Long transcripts (meetings over ~45 min) summarised in parts and merged.
+- Speakers and task owners deduced from the content, marked as probable; names that do
+  not occur in the transcript are dropped.
+- Markdown export, one file per note (`data/notes/YYYY/MM/`), with front matter.
+- Dashboard with its own password (`DASHBOARD_PASSWORD`): search, filters, note page
+  with audio, tasks page, redo transcript/summary, delete.
+- API: `DELETE /api/v1/recordings/{id}`, `GET /api/v1/tasks`,
+  `POST /api/v1/tasks/{id}/done`, `retry?stage=summary`.
+- Device: tasks screen with the open tasks, fetched at each sync and kept on flash.
+- Simulator `--wait` prints the summary and tasks.
+
+### Known issues
+- Whisper can hallucinate a sentence on a recording with no speech, which then gets a
+  made-up title.
+- Deduced speakers and task owners are sometimes wrong (always marked as probable).
+
+### Changed
+- New settings: `DASHBOARD_PASSWORD`, `TIMEZONE`, `NOTES_DIR`, `OLLAMA_TIMEOUT_S`.
+
 ## [0.5.0] - 2026-12-15
 
 Phase 5: device ↔ server sync.
@@ -60,7 +87,8 @@ Phases 1–3: firmware bring-up, audio and persistent recording.
 - I2C bus disturbed and RTC oscillator-stop flag set after a chip reset: the codec
   power rail is now kept on and latched (see `docs/hardware.md`).
 
-[Unreleased]: ../../compare/v0.5.0...HEAD
+[Unreleased]: ../../compare/v0.6.0...HEAD
+[0.6.0]: ../../compare/v0.5.0...v0.6.0
 [0.5.0]: ../../compare/v0.4.0...v0.5.0
 [0.4.0]: ../../compare/v0.3.0...v0.4.0
 [0.3.0]: ../../src/tag/v0.3.0

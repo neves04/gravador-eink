@@ -147,10 +147,44 @@ static void draw_tasks(void)
 {
     gfx_clear(GFX_WHITE);
     top_bar("Tarefas");
-    gfx_text_wrap(6, 30, 188, 6, &font_small,
-                  "Ainda sem tarefas.\n\nAs tarefas extraídas das tuas notas chegam do servidor "
-                  "depois de processadas no servidor (Fase 6).",
-                  GFX_BLACK);
+    FILE *f = fopen(SYNC_TASKS_FILE, "r");
+    if (!f) {
+        gfx_text_wrap(6, 30, 188, 7, &font_small,
+                      sync_configured()
+                          ? "Ainda sem tarefas.\n\nAs tarefas das tuas notas aparecem aqui depois "
+                            "de sincronizar (BOOT 2s)."
+                          : "Ainda sem tarefas.\n\nConfigura o Wi-Fi e o servidor para receberes "
+                            "as tarefas das tuas notas.",
+                      GFX_BLACK);
+        gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
+        return;
+    }
+    char line[420];
+    int y = 28, shown = 0, total = 0;
+    const int lh = font_small.line_h, bottom = 162;  // room below for "+N" and the hint
+    while (fgets(line, sizeof(line), f)) {
+        char *text = strtok(line, "\t\n");
+        if (!text || !*text) continue;
+        char *owner = strtok(NULL, "\t\n");
+        total++;
+        if (y + lh > bottom) continue;  // no room: only counted
+        char item[440];
+        snprintf(item, sizeof(item), "%s%s%s", text, owner && *owner ? " - " : "", owner && *owner ? owner : "");
+        gfx_rect(4, y + 3, 9, 9, GFX_BLACK);
+        int max_lines = (bottom - y) / lh;
+        if (max_lines > 2) max_lines = 2;
+        int used = gfx_text_wrap(18, y, 178, max_lines, &font_small, item, GFX_BLACK);
+        y += used * lh + 4;
+        shown++;
+    }
+    fclose(f);
+    if (total == 0) {
+        gfx_text_wrap(6, 30, 188, 4, &font_small, "Nada por fazer.", GFX_BLACK);
+    } else if (shown < total) {
+        char more[40];
+        snprintf(more, sizeof(more), "+%d no servidor", total - shown);
+        gfx_text_aligned(165, &font_small, more, GFX_RIGHT, GFX_BLACK);
+    }
     gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
 }
 

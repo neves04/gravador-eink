@@ -1,3 +1,7 @@
 fastapi==0.115.12
 uvicorn[standard]==0.34.2
 wyoming==1.12.0
+pydantic==2.14.4
+python-multipart==0.0.20
+# zoneinfo data: the slim base image has no system time zone database
+tzdata==2025.2
