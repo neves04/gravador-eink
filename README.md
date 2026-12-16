@@ -2,6 +2,12 @@
 
 A pocket voice-note recorder with an e-ink screen and **100% local AI**.
 
+<p align="center">
+  <img src="docs/images/device.jpg" alt="The recorder: a small white case with a 1.54-inch e-ink screen showing the time and &quot;All uploaded&quot;" height="360">
+  &nbsp;
+  <img src="docs/images/dashboard.png" alt="The web dashboard listing notes with titles, summaries, kinds and tags" height="360">
+</p>
+
 Press a button, talk, press again to stop. The device stores the audio and, whenever
 Wi-Fi is available, uploads it to a server on your own network. The server transcribes it
 with a [Whisper](https://github.com/openai/whisper) server speaking the
@@ -33,6 +39,14 @@ and an Ollama server. The backend container has no models and needs no GPU.
 
 **Record first, sync later.** Recording never depends on Wi-Fi, the server or the LLM.
 A note is only deleted from the device after the server confirms it received it intact.
+
+<details>
+<summary>What a recorded meeting looks like on the dashboard</summary>
+
+![A meeting note: summary, participants, decisions, tasks with owners and due dates, key points, open questions and the transcript](docs/images/note.png)
+
+*Example data: every name and note in these screenshots is invented.*
+</details>
 
 ## Hardware
 
@@ -94,6 +108,12 @@ rest, each service with a *Test connection* button:
    signal, firmware and pending notes.
 5. **Firmware**: upload a new `gravador-*-ota.bin` and recorders install it by themselves.
 6. **Password** of the dashboard.
+
+<details>
+<summary>The settings page</summary>
+
+![Settings page: Whisper and Ollama with connection tests, time zone and languages, recorders with their last report](docs/images/settings.png)
+</details>
 
 Data (database, audio, Markdown notes) lives in `backend/data/`: back up that folder.
 An optional `.env` (see `backend/.env.example`) can give the initial values; anything
@@ -178,9 +198,11 @@ firmware/                 ESP-IDF 5.5 (C)
   components/storage/     microSD/flash, streaming WAV writer, persistent queue with recovery
   main/                   recorder, e-ink UI, serial console
   main/portal.c           setup page served by the recorder (own Wi-Fi network + captive DNS)
-  tools/                  idf.sh / esptool.sh (native or Docker), release.sh, wav_dump.py, gen_font.py
+  tools/                  idf.sh / esptool.sh (native or Docker), release.sh, wav_dump.py, gen_font.py,
+                          screens/render.sh (README screen images from the real UI code)
 backend/                  FastAPI + SQLite; talks to external Whisper (Wyoming) and Ollama
 docs/hardware.md          verified pinout and hardware notes
+docs/images/              README pictures (photo without metadata; screenshots from example data)
 ```
 
 ### Why ESP-IDF (not Arduino)
@@ -222,6 +244,10 @@ tools/release.sh                                # dist/: full image (0x0) + OTA 
 | **BOOT** very long (5 s) | open / close the setup page (Wi-Fi, server, token) |
 | **PWR** very long (5 s) | sleep. Ignored while recording. |
 | **PWR + BOOT** 10 s | forget the Wi-Fi, server and token and open the setup page. Recordings are kept and uploaded once it is set up again |
+
+![The recorder's screens: home, recording, tasks and setup with its QR code](docs/images/screens.png)
+
+*Home, recording, tasks and setup screens, rendered from the firmware's own drawing code.*
 
 Press PWR to wake from sleep. Never hold BOOT while plugging in USB: the chip enters
 download mode. PWR always records, also from the setup page (which then closes).
