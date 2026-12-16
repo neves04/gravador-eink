@@ -19,6 +19,10 @@ void sync_kick(bool force);
 void sync_stop(void);
 // Re-reads the network settings after they changed on the console.
 void sync_reload_config(void);
+// Pauses syncing while the setup portal owns the Wi-Fi (aborts a run in progress).
+void sync_hold(bool on);
+// Confirms a firmware installed by OTA so the bootloader keeps it (see sync.c).
+void sync_confirm_firmware(const char *why);
 
 sync_state_t sync_state(void);
 bool sync_configured(void);

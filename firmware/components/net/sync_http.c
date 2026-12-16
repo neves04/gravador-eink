@@ -8,6 +8,7 @@
 #include "cJSON.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "mbedtls/sha256.h"
 
 static const char *TAG = "http";
@@ -63,20 +64,46 @@ static void read_answer(esp_http_client_handle_t c, sync_resp_t *out)
         const cJSON *n = cJSON_GetObjectItem(counts, busy[i]);
         if (cJSON_IsNumber(n)) out->server_busy += n->valueint;
     }
+    const cJSON *tz = cJSON_GetObjectItem(j, "tz");
+    if (cJSON_IsString(tz)) snprintf(out->tz, sizeof(out->tz), "%s", tz->valuestring);
+    const cJSON *fw = cJSON_GetObjectItem(j, "firmware");
+    const cJSON *fv = cJSON_GetObjectItem(fw, "version"), *fs = cJSON_GetObjectItem(fw, "sha256"),
+                *fz = cJSON_GetObjectItem(fw, "size");
+    if (cJSON_IsString(fv) && cJSON_IsString(fs) && cJSON_IsNumber(fz) && strlen(fs->valuestring) == 64) {
+        snprintf(out->fw_version, sizeof(out->fw_version), "%s", fv->valuestring);
+        snprintf(out->fw_sha256, sizeof(out->fw_sha256), "%s", fs->valuestring);
+        out->fw_size = fz->valueint;
+    }
     const cJSON *t = cJSON_GetObjectItem(j, "time");
     if (cJSON_IsNumber(t)) out->server_time = (int64_t)t->valuedouble;
     cJSON_Delete(j);
 }
 
-esp_err_t sync_get_status(const char *server, const char *token, sync_resp_t *out)
+esp_err_t sync_get_status(const char *server, const char *token, const sync_report_t *rep,
+                          sync_resp_t *out)
 {
     memset(out, 0, sizeof(*out));
     char url[160];
     snprintf(url, sizeof(url), "%s/api/v1/status", server);
-    esp_http_client_config_t cfg = { .url = url, .timeout_ms = TIMEOUT_MS };
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = TIMEOUT_MS, .buffer_size = 1024 };
     esp_http_client_handle_t c = esp_http_client_init(&cfg);
     if (!c) return ESP_ERR_NO_MEM;
     auth_header(c, token);
+    if (rep) {
+        char v[24];
+        if (rep->device_id) esp_http_client_set_header(c, "X-Device-Id", rep->device_id);
+        if (rep->firmware) esp_http_client_set_header(c, "X-Firmware", rep->firmware);
+        if (rep->battery_mv > 0) {
+            snprintf(v, sizeof(v), "%d", rep->battery_mv);
+            esp_http_client_set_header(c, "X-Battery-Mv", v);
+        }
+        if (rep->rssi) {
+            snprintf(v, sizeof(v), "%d", rep->rssi);
+            esp_http_client_set_header(c, "X-Rssi", v);
+        }
+        snprintf(v, sizeof(v), "%d", rep->pending);
+        esp_http_client_set_header(c, "X-Pending", v);
+    }
     esp_err_t err = esp_http_client_open(c, 0);
     if (err == ESP_OK && esp_http_client_fetch_headers(c) >= 0) {
         out->http_status = esp_http_client_get_status_code(c);
@@ -171,6 +198,62 @@ esp_err_t sync_get_tasks(const char *server, const char *token, int limit,
         cJSON_Delete(j);
     }
     free(body);
+    esp_http_client_cleanup(c);
+    return err;
+}
+
+esp_err_t sync_ota(const char *server, const char *token, const char *sha_hex, int size,
+                   bool (*abort_fn)(void))
+{
+    const esp_partition_t *part = esp_ota_get_next_update_partition(NULL);
+    if (!part) return ESP_ERR_NOT_FOUND;
+    if (size <= 0 || size > (int)part->size) return ESP_ERR_INVALID_SIZE;
+    char url[160];
+    snprintf(url, sizeof(url), "%s/api/v1/firmware", server);
+    esp_http_client_config_t cfg = { .url = url, .timeout_ms = TIMEOUT_MS };
+    esp_http_client_handle_t c = esp_http_client_init(&cfg);
+    if (!c) return ESP_ERR_NO_MEM;
+    auth_header(c, token);
+    uint8_t *buf = malloc(CHUNK);
+    esp_ota_handle_t ota = 0;
+    mbedtls_sha256_context sha;
+    mbedtls_sha256_init(&sha);
+    mbedtls_sha256_starts(&sha, 0);
+    esp_err_t err = buf ? esp_http_client_open(c, 0) : ESP_ERR_NO_MEM;
+    int64_t len = err == ESP_OK ? esp_http_client_fetch_headers(c) : -1;
+    if (err == ESP_OK && (esp_http_client_get_status_code(c) != 200 || len != size)) {
+        ESP_LOGW(TAG, "firmware download: HTTP %d, %lld bytes (expected %d)",
+                 esp_http_client_get_status_code(c), (long long)len, size);
+        err = ESP_ERR_INVALID_RESPONSE;
+    }
+    if (err == ESP_OK) err = esp_ota_begin(part, size, &ota);
+    int got = 0;
+    while (err == ESP_OK && got < size) {
+        if (abort_fn && abort_fn()) { err = ESP_ERR_INVALID_STATE; break; }
+        int r = esp_http_client_read(c, (char *)buf, CHUNK);
+        if (r <= 0) { err = ESP_FAIL; break; }
+        mbedtls_sha256_update(&sha, buf, r);
+        err = esp_ota_write(ota, buf, r);
+        got += r;
+    }
+    uint8_t d[32];
+    char hex[65];
+    mbedtls_sha256_finish(&sha, d);
+    mbedtls_sha256_free(&sha);
+    for (int i = 0; i < 32; i++) sprintf(hex + 2 * i, "%02x", d[i]);
+    if (err == ESP_OK && strcmp(hex, sha_hex)) {
+        ESP_LOGE(TAG, "firmware checksum mismatch");
+        err = ESP_ERR_INVALID_CRC;
+    }
+    if (ota) {
+        if (err == ESP_OK) err = esp_ota_end(ota);  // also validates the image
+        else esp_ota_abort(ota);
+    }
+    if (err == ESP_OK) err = esp_ota_set_boot_partition(part);
+    if (err != ESP_OK && err != ESP_ERR_INVALID_STATE) {
+        ESP_LOGW(TAG, "firmware update failed after %d of %d bytes: %s", got, size, esp_err_to_name(err));
+    }
+    free(buf);
     esp_http_client_cleanup(c);
     return err;
 }

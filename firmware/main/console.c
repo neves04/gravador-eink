@@ -16,6 +16,7 @@
 #include "recq.h"
 #include "storage.h"
 #include "sync.h"
+#include "portal.h"
 #include "netcfg.h"
 #include "wifi.h"
 
@@ -285,6 +286,20 @@ static int cmd_net(int argc, char **argv)
     return 0;
 }
 
+static int cmd_portal(int argc, char **argv)
+{
+    if (portal_active()) {
+        portal_stop();
+        printf("setup portal closed\n");
+    } else {
+        portal_start();
+        printf("setup portal on network %s, password %s, page http://192.168.4.1\n",
+               portal_ssid(), portal_password());
+    }
+    g_app.redraw = true;
+    return 0;
+}
+
 static int cmd_sync(int argc, char **argv)
 {
     sync_kick(true);
@@ -366,6 +381,7 @@ void console_start(void)
         { .command = "token", .help = "Set the device token: token <token>", .func = cmd_token },
         { .command = "net", .help = "Show network settings and sync state", .func = cmd_net },
         { .command = "sync", .help = "Sync now", .func = cmd_sync },
+        { .command = "portal", .help = "Open/close the setup portal (same as BOOT 5 s)", .func = cmd_portal },
         { .command = "reboot", .help = "Reboot the device", .func = cmd_reboot },
     };
     for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) esp_console_cmd_register(&cmds[i]);

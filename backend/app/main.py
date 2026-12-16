@@ -224,7 +224,8 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
                            battery_mv=x_battery_mv, rssi=x_rssi, pending=x_pending,
                            ip=request.client.host if request.client else None)
         fw = firmware.current(db)
-        return {"counts": db.counts(), "time": now(), "open_tasks": len(db.tasks(limit=1000)),
+        return {"counts": db.counts(), "time": now(), "tz": rt.timezone_posix,
+                "open_tasks": len(db.tasks(limit=1000)),
                 "firmware": {"version": fw["version"], "size": fw["size"], "sha256": fw["sha256"]}
                 if fw else None}
 

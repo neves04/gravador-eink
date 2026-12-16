@@ -8,6 +8,8 @@
 #include "recq.h"
 #include "storage.h"
 #include "sync.h"
+#include "portal.h"
+#include "qrcode.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -194,17 +196,17 @@ static void draw_help(void)
         { "PWR", "gravar / parar" },
         { "BOOT", "ecrã seguinte" },
         { "BOOT 2s", "sincronizar" },
+        { "BOOT 5s", "configurar Wi-Fi e servidor" },
         { "PWR 5s", "dormir" },
-        { "PWR+BOOT 10s", "repor fábrica" },
+        { "PWR+BOOT 10s", "apagar definições" },
     };
     gfx_clear(GFX_WHITE);
     top_bar("Ajuda");
-    for (int i = 0; i < 5; i++) {
-        int y = 26 + i * 29;
+    for (int i = 0; i < 6; i++) {
+        int y = 25 + i * 26;
         gfx_text(6, y, &font_medium, lines[i][0], GFX_BLACK);
         gfx_text(6, y + 15 - 1, &font_small, lines[i][1], GFX_BLACK);
     }
-    gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
 }
 
 static void draw_audio(recorder_state_t st)
@@ -243,11 +245,61 @@ static void draw_audio(recorder_state_t st)
     gfx_text_aligned(176, &font_small, rec ? "PWR para parar" : "BOOT para parar", GFX_CENTER, GFX_BLACK);
 }
 
+// --- setup portal screen ----------------------------------------------------------
+
+static uint8_t s_qr[41 * 41];  // modules of the last QR code (version <= 6)
+static int s_qr_size;
+
+static void qr_store(esp_qrcode_handle_t q)
+{
+    s_qr_size = esp_qrcode_get_size(q);
+    if (s_qr_size > 41) s_qr_size = 0;
+    for (int y = 0; y < s_qr_size; y++)
+        for (int x = 0; x < s_qr_size; x++) s_qr[y * 41 + x] = esp_qrcode_get_module(q, x, y);
+}
+
+static void draw_setup(void)
+{
+    gfx_clear(GFX_WHITE);
+    top_bar("Configuração");
+    portal_state_t st = portal_state();
+    if (st == PORTAL_WAITING) {
+        // Scanning the code joins the recorder's network; the phone then opens the page.
+        char wifi[96];
+        snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", portal_ssid(), portal_password());
+        esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+        cfg.display_func = qr_store;
+        cfg.max_qrcode_version = 6;
+        s_qr_size = 0;
+        esp_qrcode_generate(&cfg, wifi);
+        // White margin around the code (quiet zone): scanners need it.
+        int scale = s_qr_size ? 87 / s_qr_size : 0, x0 = 9, y0 = 31;
+        for (int y = 0; y < s_qr_size; y++)
+            for (int x = 0; x < s_qr_size; x++)
+                if (s_qr[y * 41 + x]) gfx_fill_rect(x0 + x * scale, y0 + y * scale, scale, scale, GFX_BLACK);
+        int tx = x0 + s_qr_size * scale + 10;
+        gfx_text_wrap(tx, 36, EPD_W - tx - 2, 5, &font_small,
+                      "Lê com a câmara do telemóvel", GFX_BLACK);
+        char buf[48];
+        snprintf(buf, sizeof(buf), "Rede: %s", portal_ssid());
+        gfx_text(4, 124, &font_small, buf, GFX_BLACK);
+        snprintf(buf, sizeof(buf), "Password: %s", portal_password());
+        gfx_text(4, 141, &font_small, buf, GFX_BLACK);
+        gfx_text(4, 158, &font_small, "Página: 192.168.4.1", GFX_BLACK);
+    } else {
+        const char *head = st == PORTAL_TESTING ? "A testar..." : st == PORTAL_OK ? "Tudo certo!" : "Não funcionou";
+        gfx_text_aligned(34, &font_medium, head, GFX_CENTER, GFX_BLACK);
+        gfx_text_wrap(6, 62, 188, 6, &font_small, portal_message(), GFX_BLACK);
+    }
+    gfx_text_aligned(183, &font_small, "BOOT 5s: sair", GFX_CENTER, GFX_BLACK);
+}
+
 void ui_render(screen_t screen)
 {
     recorder_state_t st = recorder_state();
     int mode = st != RECORDER_IDLE ? 100 + (st == RECORDER_PLAYING) : screen;
     if (st != RECORDER_IDLE) draw_audio(st);
+    else if (portal_active()) { draw_setup(); mode = 50 + portal_state(); }
     else if (screen == SCREEN_TASKS) draw_tasks();
     else if (screen == SCREEN_HELP) draw_help();
     else draw_home();

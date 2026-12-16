@@ -12,12 +12,16 @@ Secrets:
   token. With none of these, the dashboard only offers the first-run page, protected by a
   one-time code printed in the server log.
 """
+import functools
 import hashlib
 import hmac
 import logging
 import os
 import secrets
 import threading
+import zoneinfo
+from importlib import resources
+from pathlib import Path
 
 from .db import DB
 
@@ -50,6 +54,25 @@ def _check_hash(pw: str, stored: str) -> bool:
         return hmac.compare_digest(got.hex(), h)
     except ValueError:
         return False
+
+
+@functools.lru_cache(maxsize=8)
+def posix_tz(name: str) -> str:
+    """POSIX TZ rule for an IANA zone, e.g. Europe/Lisbon -> WET0WEST,M3.5.0/1,M10.5.0.
+    TZif files (version 2+) end with exactly this string on their last line."""
+    data = b""
+    try:
+        data = resources.files("tzdata.zoneinfo").joinpath(*name.split("/")).read_bytes()
+    except (ModuleNotFoundError, FileNotFoundError, OSError):
+        for base in zoneinfo.TZPATH:
+            try:
+                data = (Path(base) / name).read_bytes()
+                break
+            except OSError:
+                continue
+    if not data.startswith(b"TZif") or data[4:5] < b"2":
+        return ""
+    return data.rstrip(b"\n").rsplit(b"\n", 1)[-1].decode("ascii", "replace")
 
 
 class Runtime:
@@ -112,6 +135,11 @@ class Runtime:
     @property
     def timezone(self) -> str:
         return self.get("timezone")
+
+    @property
+    def timezone_posix(self) -> str:
+        """The same zone as a POSIX TZ string, which the device's C library understands."""
+        return posix_tz(self.timezone)
 
     # --- secrets -------------------------------------------------------------------
 

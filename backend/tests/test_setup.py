@@ -145,6 +145,15 @@ def test_environment_wins_and_locks(tmp_path, monkeypatch):
     assert "WHISPER_HOST no .env" in page and "DASHBOARD_PASSWORD no .env" in page
 
 
+def test_time_zone_for_the_device(fresh):
+    client, app = fresh
+    assert client.get("/api/v1/status", headers=bearer(app)).json()["tz"] == "WET0WEST,M3.5.0/1,M10.5.0"
+    app.state.runtime.update({"timezone": "America/Sao_Paulo"})
+    assert client.get("/api/v1/status", headers=bearer(app)).json()["tz"] == "<-03>3"
+    app.state.runtime.update({"timezone": "Europe/Berlin"})
+    assert client.get("/api/v1/status", headers=bearer(app)).json()["tz"] == "CET-1CEST,M3.5.0,M10.5.0/3"
+
+
 def test_rotate_token(fresh):
     client, app = fresh
     login = setup(client, app)

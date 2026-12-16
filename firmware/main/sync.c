@@ -3,7 +3,9 @@
 // turn Wi-Fi off. Failures back off and never touch the recording.
 #include "sync.h"
 #include "app.h"
+#include "board_power.h"
 #include "netcfg.h"
+#include "portal.h"
 #include "recorder.h"
 #include "recq.h"
 #include "rtc_pcf85063.h"
@@ -17,7 +19,10 @@
 #include <unistd.h>
 #include <sys/time.h>
 #include <time.h>
+#include "esp_app_desc.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -29,6 +34,7 @@ static const int BACKOFF_S[] = { 15, 30, 60, 120, 300, 600, 900 };
 #define TASKS_MAX        10
 #define TASKS_AFTER_S    120   // summaries take a while: fetch tasks again after uploading,
 #define TASKS_FOLLOWUPS  5     // ...every 2 min while the server is busy, at most 5 times
+#define OTA_MIN_MV       3700  // update only with enough battery (or on USB)
 
 static TaskHandle_t s_task;
 static netcfg_t s_cfg;
@@ -36,7 +42,8 @@ static volatile sync_state_t s_state = SYNC_OFF;
 static volatile const char *s_err;
 static volatile int64_t s_last_ok;
 static volatile int s_left;
-static volatile bool s_force, s_stop, s_reload;
+static volatile bool s_force, s_stop, s_reload, s_hold;
+static char s_ota_tried[32];  // version already attempted since boot (no retry loops)
 static int s_failures;
 static int s_sent_last;    // notes uploaded by the last run
 static int s_server_busy;  // notes still being processed on the server at the last run
@@ -73,9 +80,81 @@ void sync_reload_config(void)
     sync_kick(false);
 }
 
+void sync_hold(bool on)
+{
+    s_hold = on;
+    if (!on) sync_kick(true);
+}
+
 static bool must_abort(void)
 {
-    return s_stop || recorder_state() != RECORDER_IDLE;
+    return s_stop || s_hold || recorder_state() != RECORDER_IDLE;
+}
+
+// A firmware installed by OTA starts "pending verification": if it reboots before
+// confirming itself, the bootloader goes back to the previous one.
+void sync_confirm_firmware(const char *why)
+{
+    esp_ota_img_states_t st;
+    const esp_partition_t *p = esp_ota_get_running_partition();
+    if (esp_ota_get_state_partition(p, &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY) {
+        esp_ota_mark_app_valid_cancel_rollback();
+        ESP_LOGI(TAG, "firmware %s confirmed (%s)", esp_app_get_description()->version, why);
+    }
+}
+
+// The server's time zone (POSIX string), so the screen shows local time anywhere.
+static void apply_tz(const char *tz)
+{
+    if (!tz[0] || !strcmp(tz, s_cfg.tz)) return;
+    if (netcfg_set("tz", tz) == ESP_OK) {
+        snprintf(s_cfg.tz, sizeof(s_cfg.tz), "%s", tz);
+        setenv("TZ", tz, 1);
+        tzset();
+        ESP_LOGI(TAG, "time zone set from server: %s", tz);
+        g_app.redraw = true;
+    }
+}
+
+static bool previously_rolled_back(const char *version)
+{
+    const esp_partition_t *bad = esp_ota_get_last_invalid_partition();
+    esp_app_desc_t d;
+    return bad && esp_ota_get_partition_description(bad, &d) == ESP_OK && !strcmp(d.version, version);
+}
+
+// Installs the firmware published on the server when it differs from ours. Only when
+// idle, with nothing left to upload and enough battery; restarts on success.
+static void maybe_update(const sync_resp_t *st)
+{
+    const char *mine = esp_app_get_description()->version;
+    if (!st->fw_version[0] || !strcmp(st->fw_version, mine) || !strcmp(st->fw_version, s_ota_tried)) return;
+    if (previously_rolled_back(st->fw_version)) {
+        ESP_LOGW(TAG, "firmware %s failed before (rolled back): not installing it again", st->fw_version);
+        snprintf(s_ota_tried, sizeof(s_ota_tried), "%s", st->fw_version);
+        return;
+    }
+    int mv = battery_mv();
+    if (recq_pending_count() > 0 || (mv > 0 && mv < OTA_MIN_MV && !power_usb_host_connected())) {
+        ESP_LOGI(TAG, "firmware %s available; waiting (battery %d mV, %d pending)", st->fw_version, mv,
+                 recq_pending_count());
+        return;
+    }
+    snprintf(s_ota_tried, sizeof(s_ota_tried), "%s", st->fw_version);
+    ESP_LOGI(TAG, "updating firmware %s -> %s (%d bytes)", mine, st->fw_version, st->fw_size);
+    ui_flash_message("A atualizar...");
+    g_app.redraw = true;
+    esp_err_t err = sync_ota(s_cfg.server, s_cfg.token, st->fw_sha256, st->fw_size, must_abort);
+    if (err != ESP_OK) {
+        if (err == ESP_ERR_INVALID_STATE) s_ota_tried[0] = 0;  // interrupted by a recording: retry later
+        ui_flash_message(err == ESP_ERR_INVALID_STATE ? "Atualização adiada" : "Atualização falhou");
+        return;
+    }
+    ESP_LOGI(TAG, "firmware %s installed, restarting", st->fw_version);
+    wifi_down();
+    ui_flash_message("Atualizado. A reiniciar...");
+    vTaskDelay(pdMS_TO_TICKS(3000));
+    esp_restart();
 }
 
 // The backend is on the LAN and needs no internet: its clock (from /api/v1/status)
@@ -180,6 +259,7 @@ static bool run(bool force)
         set_state(SYNC_OFF, force ? "Wi-Fi por configurar" : NULL);
         return true;
     }
+    if (s_hold) return true;  // setup portal open: it owns the Wi-Fi
     if (recq_pending_count() == 0 && !force) {
         set_state(SYNC_OFF, NULL);  // nothing to send: an old error no longer matters
         return true;
@@ -197,7 +277,9 @@ static bool run(bool force)
     set_state(SYNC_ONLINE, NULL);
 
     sync_resp_t st;
-    if (sync_get_status(s_cfg.server, s_cfg.token, &st) != ESP_OK || st.http_status == 0) {
+    sync_report_t rep = { .device_id = wifi_device_id(), .firmware = esp_app_get_description()->version,
+                          .battery_mv = g_app.vbat_mv, .rssi = wifi_rssi(), .pending = recq_pending_count() };
+    if (sync_get_status(s_cfg.server, s_cfg.token, &rep, &st) != ESP_OK || st.http_status == 0) {
         set_state(SYNC_ERROR, "Servidor inacessível");
         wifi_down();
         return false;
@@ -208,7 +290,9 @@ static bool run(bool force)
         return false;
     }
     sync_clock(st.server_time);
+    apply_tz(st.tz);
     s_server_busy = st.server_busy;
+    sync_confirm_firmware("server reached");
 
     bool ok = true;
     int sent = 0;
@@ -222,6 +306,7 @@ static bool run(bool force)
     s_left = 0;
     if (ok) fetch_tasks();
     s_sent_last = sent;
+    if (ok && !must_abort()) maybe_update(&st);
     wifi_down();
     if (ok) {
         s_last_ok = time(NULL);

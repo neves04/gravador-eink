@@ -1,0 +1,4 @@
+dependencies:
+  idf: ">=5.5.0"
+  # QR code with the Wi-Fi details on the setup screen (Apache-2.0, wraps Nayuki's MIT qrcodegen)
+  espressif/qrcode: "==0.2.0"
