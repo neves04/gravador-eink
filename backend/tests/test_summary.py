@@ -9,7 +9,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 import pytest
 from fastapi.testclient import TestClient
 
-from app import llm, markdown
+from app import markdown
 from app.config import Settings
 from app.llm import InvalidAnswer, Note, OllamaClient, drop_invented_names, split_transcript
 from app.main import create_app

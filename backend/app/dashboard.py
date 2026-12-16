@@ -1,97 +1,34 @@
 """Web dashboard (pt-PT): list and search notes, read summary and transcript, listen,
 tick off tasks, re-run a stage, delete. Server-rendered HTML, no JavaScript build.
 
-Login: HTTP Basic with DASHBOARD_PASSWORD (any user name). State-changing requests are
-POST forms and must come from this same site (Origin/Referer check), since browsers
-send Basic credentials along with cross-site requests too."""
-import base64
-import hmac
-import html
+Login and same-site checks: see webauth.py."""
 import json
-from urllib.parse import urlencode, urlparse
+from urllib.parse import urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 
-from . import markdown
+from . import layout, markdown
 from .db import DB
 from .llm import KINDS
 from .ops import Busy, NoteOps
+from .layout import esc
+from .webauth import Auth
 
 STATUS_LABEL = {"queued": "na fila", "transcribing": "a transcrever", "transcribed": "transcrita",
                 "summarizing": "a resumir", "done": "pronta", "error": "erro"}
 KIND_LABEL = markdown.KIND_LABEL
 
-CSS = """
-:root{--fg:#1d1d1f;--mut:#6e6e73;--line:#e3e3e8;--bg:#fafafa;--card:#fff;--acc:#0b57d0;--warn:#b3261e}
-@media(prefers-color-scheme:dark){:root{--fg:#ececf1;--mut:#9a9aa3;--line:#33333a;--bg:#16161a;
- --card:#1f1f24;--acc:#8ab4f8;--warn:#f2b8b5}}
-*{box-sizing:border-box}body{margin:0;font:15px/1.5 system-ui,sans-serif;color:var(--fg);background:var(--bg)}
-header{display:flex;gap:1.2em;align-items:center;padding:.8em 1.5em;border-bottom:1px solid var(--line);
- background:var(--card);position:sticky;top:0}
-header b{font-size:1.1em}header a{color:var(--fg);text-decoration:none}header a.on{color:var(--acc);font-weight:600}
-main{max-width:920px;margin:0 auto;padding:1.2em 1.5em 4em}
-a{color:var(--acc)}h1{font-size:1.5em;margin:.2em 0}h2{font-size:1.1em;margin:1.6em 0 .4em}
-.mut{color:var(--mut)}.card{background:var(--card);border:1px solid var(--line);border-radius:10px;
- padding:.9em 1.1em;margin:.6em 0}.card h3{margin:0 0 .2em;font-size:1.05em}.card h3 a{color:var(--fg);text-decoration:none}
-.row{display:flex;gap:.5em;flex-wrap:wrap;align-items:center}
-.pill{font-size:.78em;border:1px solid var(--line);border-radius:99px;padding:.05em .6em;color:var(--mut);text-decoration:none}
-.pill.err{color:var(--warn);border-color:var(--warn)}
-form.search{display:flex;gap:.5em;margin:.4em 0 1em}input[type=search],select{font:inherit;padding:.45em .6em;
- border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg)}input[type=search]{flex:1}
-button{font:inherit;padding:.4em .9em;border-radius:8px;border:1px solid var(--line);background:var(--card);
- color:var(--fg);cursor:pointer}button.danger{color:var(--warn);border-color:var(--warn)}
-ul.tasks{list-style:none;padding:0}ul.tasks li{display:flex;gap:.6em;align-items:baseline;padding:.25em 0}
-ul.tasks li.done span{text-decoration:line-through;color:var(--mut)}ul.tasks form{display:inline}
-ul.tasks button{padding:0 .35em;line-height:1.3}
-.transcript{white-space:pre-wrap;background:var(--card);border:1px solid var(--line);border-radius:10px;padding:1em}
-audio{width:100%;margin:.6em 0}.actions{display:flex;gap:.5em;flex-wrap:wrap;margin-top:2em}
-.counts{margin-left:auto;font-size:.85em}
-"""
 
-
-def esc(v) -> str:
-    return html.escape("" if v is None else str(v))
-
-
-def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
+def make_router(db: DB, s, rt, worker, ops: NoteOps) -> APIRouter:
     r = APIRouter()
-    password = s.dashboard_password or s.device_token
-
-    def authorized(request: Request) -> bool:
-        auth = request.headers.get("authorization", "")
-        if not auth.startswith("Basic "):
-            return False
-        try:
-            _, _, pw = base64.b64decode(auth[6:]).decode().partition(":")
-        except Exception:  # noqa: BLE001
-            return False
-        return hmac.compare_digest(pw.encode(), password.encode())
-
-    def deny():
-        return HTMLResponse("Autenticação necessária", status_code=401,
-                            headers={"WWW-Authenticate": 'Basic realm="gravador", charset="UTF-8"'})
-
-    def same_site(request: Request) -> bool:
-        src = request.headers.get("origin") or request.headers.get("referer")
-        return bool(src) and urlparse(src).netloc == request.headers.get("host")
+    auth = Auth(rt)
 
     def page(title: str, body: str, on: str = "") -> HTMLResponse:
-        c = db.counts()
-        busy = sum(c.get(k, 0) for k in ("queued", "transcribing", "transcribed", "summarizing"))
-        busy_txt = f"{busy} em processamento" if busy else ""
-        err_txt = f" · {c['error']} com erro" if c.get("error") else ""
-        nav = "".join(f'<a href="{href}" class="{"on" if on == key else ""}">{label}</a>'
-                      for key, href, label in (("notes", "/", "Notas"), ("tasks", "/tasks", "Tarefas")))
-        return HTMLResponse(
-            f"<!doctype html><html lang=pt-PT><meta charset=utf-8>"
-            f"<meta name=viewport content='width=device-width,initial-scale=1'>"
-            f"<title>{esc(title)} · gravador</title><style>{CSS}</style>"
-            f"<header><b>🎙 gravador</b>{nav}<span class='counts mut'>{busy_txt}{err_txt}</span></header>"
-            f"<main>{body}</main></html>")
+        return layout.page(db, title, body, on)
 
     def when(rec) -> str:
-        return f"{markdown.local_time(rec, s.timezone):%d/%m/%Y %H:%M}"
+        return f"{markdown.local_time(rec, rt.timezone):%d/%m/%Y %H:%M}"
 
     def duration(rec) -> str:
         d = round(rec.get("duration_s") or 0)
@@ -99,8 +36,8 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
 
     @r.get("/", response_class=HTMLResponse)
     def notes(request: Request, q: str = "", kind: str = "", tag: str = ""):
-        if not authorized(request):
-            return deny()
+        if (resp := auth.guard_page(request)) is not None:
+            return resp
         rows = db.list(200, 0, q.strip(), kind if kind in KINDS else "", tag.strip())
         opts = "".join(f'<option value="{k}" {"selected" if k == kind else ""}>{KIND_LABEL[k]}</option>'
                        for k in KINDS)
@@ -153,8 +90,8 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
 
     @r.get("/tasks", response_class=HTMLResponse)
     def tasks(request: Request, all: int = 0):
-        if not authorized(request):
-            return deny()
+        if (resp := auth.guard_page(request)) is not None:
+            return resp
         rows = db.tasks(open_only=not all, limit=500)
         toggle = ("<a href='/tasks'>só por fazer</a>" if all else "<a href='/tasks?all=1'>mostrar feitas</a>")
         body = f"<div class=row><h1>Tarefas</h1><span class=mut style='margin-left:auto'>{toggle}</span></div>"
@@ -163,8 +100,8 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
 
     @r.get("/notes/{rec_id}", response_class=HTMLResponse)
     def note_page(request: Request, rec_id: str):
-        if not authorized(request):
-            return deny()
+        if (resp := auth.guard_page(request)) is not None:
+            return resp
         rec = db.get(rec_id)
         if not rec:
             return page("Não encontrada", "<p>Esta nota não existe (foi apagada?). <a href='/'>Voltar</a></p>")
@@ -226,32 +163,25 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
 
     @r.get("/notes/{rec_id}/audio")
     def note_audio(request: Request, rec_id: str):
-        if not authorized(request):
-            return deny()
+        if (resp := auth.guard_page(request)) is not None:
+            return resp
         if not db.get(rec_id):
             return PlainTextResponse("not found", status_code=404)
         return FileResponse(s.audio_dir / f"{rec_id}.wav", media_type="audio/wav")
 
     @r.get("/notes/{rec_id}.md")
     def note_md(request: Request, rec_id: str):
-        if not authorized(request):
-            return deny()
+        if (resp := auth.guard_page(request)) is not None:
+            return resp
         rec = db.get(rec_id)
         if not rec or not rec.get("md_path"):
             return PlainTextResponse("not found", status_code=404)
         p = s.notes_dir / rec["md_path"]
         return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=p.name)
 
-    def guard(request: Request):
-        if not authorized(request):
-            return deny()
-        if not same_site(request):
-            return PlainTextResponse("cross-site request refused", status_code=403)
-        return None
-
     @r.post("/notes/{rec_id}/redo")
     def redo(request: Request, rec_id: str, stage: str = Form(...)):
-        if (resp := guard(request)) is not None:
+        if (resp := auth.guard_post(request)) is not None:
             return resp
         try:
             ops.redo(rec_id, stage)
@@ -261,7 +191,7 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
 
     @r.post("/notes/{rec_id}/delete")
     def delete(request: Request, rec_id: str):
-        if (resp := guard(request)) is not None:
+        if (resp := auth.guard_post(request)) is not None:
             return resp
         try:
             ops.delete(rec_id)
@@ -271,7 +201,7 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
 
     @r.post("/tasks/{task_id}/toggle")
     def toggle(request: Request, task_id: int):
-        if (resp := guard(request)) is not None:
+        if (resp := auth.guard_post(request)) is not None:
             return resp
         with db.conn() as c:
             t = c.execute("SELECT rec_id, done FROM tasks WHERE id = ?", (task_id,)).fetchone()
@@ -279,5 +209,5 @@ def make_router(db: DB, s, worker, ops: NoteOps) -> APIRouter:
             db.set_task_done(task_id, not t["done"])
             worker.export(t["rec_id"])
         back = request.headers.get("referer") or "/tasks"
-        return RedirectResponse(back if same_site(request) else "/tasks", status_code=303)
+        return RedirectResponse(back if auth.same_site(request) else "/tasks", status_code=303)
     return r

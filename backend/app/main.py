@@ -18,15 +18,15 @@ from . import wav
 from .config import Settings
 from .dashboard import make_router
 from .db import DB, now
-from .llm import OllamaClient
+from . import firmware
 from .ops import Busy, NoteOps
-from .whisper_client import WhisperClient
+from .runtime import Runtime
+from .settings_page import make_settings_router
 from .worker import Summarizer, Transcriber, Worker
 
 log = logging.getLogger("api")
 ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]{0,39}$")
 SHA_RE = re.compile(r"^[0-9a-f]{64}$")
-MIN_TOKEN_LEN = 16
 
 
 def public(rec: dict, full: bool = False) -> dict:
@@ -48,32 +48,23 @@ _NO_LLM = object()
 def create_app(settings: Settings | None = None, transcriber: Transcriber | None = None,
                start_worker: bool = True, summarizer: Summarizer | None | object = _NO_LLM) -> FastAPI:
     s = settings or Settings()
-    if len(s.device_token) < MIN_TOKEN_LEN:
-        raise SystemExit(f"DEVICE_TOKEN must be set (at least {MIN_TOKEN_LEN} characters); "
-                         "generate one with: openssl rand -hex 32")
     s.audio_dir.mkdir(parents=True, exist_ok=True)
     incoming = s.data_dir / "incoming"
     incoming.mkdir(parents=True, exist_ok=True)
     for stale in incoming.glob("*.part"):  # uploads cut off by a restart
         stale.unlink(missing_ok=True)
-    if transcriber is None:
-        if not s.whisper_host:
-            raise SystemExit("WHISPER_HOST must be set (the Wyoming Whisper server)")
-        transcriber = WhisperClient(s.whisper_host, s.whisper_port, s.whisper_language,
-                                    s.whisper_timeout_base_s, s.whisper_timeout_factor)
-    if summarizer is _NO_LLM:  # not injected (tests): build it from the settings
-        summarizer = None
-        if s.ollama_url:
-            if not s.ollama_model:
-                raise SystemExit("OLLAMA_MODEL must be set when OLLAMA_URL is")
-            summarizer = OllamaClient(s.ollama_url, s.ollama_model, s.ollama_num_ctx, s.ollama_timeout_s)
-        else:
-            log.warning("OLLAMA_URL not set: notes will be transcribed but not summarised")
     s.notes_dir.mkdir(parents=True, exist_ok=True)
-    if not s.dashboard_password:
-        log.warning("DASHBOARD_PASSWORD not set: the dashboard uses DEVICE_TOKEN as password")
+    s.firmware_dir.mkdir(parents=True, exist_ok=True)
     db = DB(s.db_path)
-    worker = Worker(db, s, transcriber, summarizer)
+    # Injected clients (tests) are used as they are; otherwise they follow the settings.
+    rt = Runtime(db, s, transcriber, None if summarizer is _NO_LLM else summarizer,
+                 inject_summarizer=summarizer is not _NO_LLM)
+    if not rt.transcriber():
+        log.warning("Whisper is not configured: notes are stored but wait to be transcribed "
+                    "(set it on the settings page)")
+    if not rt.summarizer():
+        log.warning("Ollama is not configured: notes are transcribed but not summarised")
+    worker = Worker(db, s, rt)
     ops = NoteOps(db, s, worker)
     finalize_lock = threading.Lock()
 
@@ -86,11 +77,12 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
             worker.stop()
 
     app = FastAPI(title="gravador-eink backend", version="0.6.0", lifespan=lifespan)
-    app.state.db, app.state.worker, app.state.settings = db, worker, s
-    app.include_router(make_router(db, s, worker, ops))
+    app.state.db, app.state.worker, app.state.settings, app.state.runtime = db, worker, s, rt
+    app.include_router(make_settings_router(db, s, rt, worker))
+    app.include_router(make_router(db, s, rt, worker, ops))
 
     def check_token(authorization: str | None):
-        expected = f"Bearer {s.device_token}"
+        expected = f"Bearer {rt.device_token}"
         if not authorization or not hmac.compare_digest(authorization.encode(), expected.encode()):
             raise HTTPException(401, "invalid or missing token")
 
@@ -222,8 +214,28 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
         return {"id": task_id, "done": done}
 
     @app.get("/api/v1/status")
-    def status(authorization: str | None = Header(None)):
+    def status(request: Request, authorization: str | None = Header(None),
+               x_device_id: str | None = Header(None), x_firmware: str | None = Header(None),
+               x_battery_mv: int | None = Header(None), x_rssi: int | None = Header(None),
+               x_pending: int | None = Header(None)):
         check_token(authorization)
-        return {"counts": db.counts(), "time": now(), "open_tasks": len(db.tasks(limit=1000))}
+        if x_device_id:  # each sync starts here: remember the device's last report
+            db.device_seen(x_device_id[:64], firmware=(x_firmware or "")[:32] or None,
+                           battery_mv=x_battery_mv, rssi=x_rssi, pending=x_pending,
+                           ip=request.client.host if request.client else None)
+        fw = firmware.current(db)
+        return {"counts": db.counts(), "time": now(), "open_tasks": len(db.tasks(limit=1000)),
+                "firmware": {"version": fw["version"], "size": fw["size"], "sha256": fw["sha256"]}
+                if fw else None}
+
+    @app.get("/api/v1/firmware")
+    def firmware_download(authorization: str | None = Header(None)):
+        """The firmware image published on the settings page (for OTA updates)."""
+        check_token(authorization)
+        fw = firmware.current(db)
+        if not fw:
+            raise HTTPException(404, "no firmware published")
+        return FileResponse(s.firmware_dir / fw["file"], media_type="application/octet-stream",
+                            headers={"X-Firmware-Version": fw["version"], "X-Content-SHA256": fw["sha256"]})
 
     return app
