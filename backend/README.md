@@ -15,6 +15,10 @@ It also writes every note as a Markdown file and serves a small web dashboard.
    shared token and the SHA-256 of the file. The server stores it only if the checksum
    matches and answers with the SHA-256 it computed. The device deletes its copy only
    when that matches its own.
+   Notes can also come from audio or video files uploaded on the dashboard
+   (`/upload`, `app/uploads.py`): the file is streamed to disk, ffmpeg extracts its first
+   audio track as 16 kHz mono WAV (`app/media.py`, local files and a fixed list of
+   formats only), the original is deleted and the note joins the same queue.
 2. A single worker takes one note at a time (the GPU is shared): it sends the PCM to
    Whisper (`Transcribe` → `AudioStart` → `AudioChunk`… → `AudioStop` → `Transcript`)
    and stores the text before any later step, so a note is never transcribed twice.
@@ -131,7 +135,8 @@ and ImageMagick. Never take README screenshots from a real installation.
 
 ```bash
 docker run --rm -v "$PWD":/w -w /w python:3.12-slim \
-  sh -c "pip install -q -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
+  sh -c "apt-get update -qq && apt-get install -y -qq ffmpeg >/dev/null &&
+         pip install -q -r requirements-dev.txt && python -m pytest -q -p no:cacheprovider"
 ```
 
 The tests use a fake Wyoming server and a fake Ollama, so they need no GPU or network.

@@ -48,7 +48,8 @@ def esc(v) -> str:
 
 
 
-NAV = (("notes", "/", "Notes"), ("tasks", "/tasks", "Tasks"), ("settings", "/settings", "Settings"))
+NAV = (("notes", "/", "Notes"), ("tasks", "/tasks", "Tasks"), ("upload", "/upload", "Upload"),
+       ("settings", "/settings", "Settings"))
 
 
 def page(db, title: str, body: str, on: str = "", nav: bool = True, status: int = 200,

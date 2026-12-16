@@ -14,6 +14,9 @@ class Settings:
     be set on the settings page: see runtime.py (an environment variable always wins)."""
     data_dir: Path = field(default_factory=lambda: Path(_env("DATA_DIR", "/data")))
     max_upload_bytes: int = field(default_factory=lambda: int(_env("MAX_UPLOAD_MB", "1024")) * 1024 * 1024)
+    # Audio and video files uploaded on the dashboard (only their sound is kept).
+    max_media_bytes: int = field(default_factory=lambda: int(_env("MAX_MEDIA_UPLOAD_MB", "4096")) * 1024 * 1024)
+    media_timeout_s: float = field(default_factory=lambda: float(_env("MEDIA_TIMEOUT_S", "1800")))
 
     # Time allowed for the transcript after the audio was sent: base + factor x duration.
     whisper_timeout_base_s: float = field(default_factory=lambda: float(_env("WHISPER_TIMEOUT_BASE_S", "600")))

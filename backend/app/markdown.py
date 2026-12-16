@@ -68,7 +68,10 @@ def render(rec: dict, tz: str, tasks_done: set[str] | None = None, lang: str = "
             fm.append("tags: [" + ", ".join(_yaml_str(t) for t in note["tags"]) + "]")
         if note["participants"]:
             fm.append("participants: [" + ", ".join(_yaml_str(p["name"]) for p in note["participants"]) + "]")
-    fm += [f"source: {_yaml_str(rec.get('device_id') or 'gravador')}", "---", ""]
+    fm.append(f"source: {_yaml_str(rec.get('device_id') or 'gravador')}")
+    if rec.get("source_name"):
+        fm.append(f"file: {_yaml_str(rec['source_name'])}")
+    fm += ["---", ""]
 
     out = fm + [f"# {title}", ""]
     meta = f"{_(KIND_LABEL.get((note or {}).get('kind'), 'Note'))} · {when:%d/%m/%Y %H:%M} · "

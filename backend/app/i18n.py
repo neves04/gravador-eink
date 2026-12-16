@@ -81,8 +81,9 @@ PT: dict[str, str] = {
     "Search": "Pesquisar",
     "Tag <b>#{tag}</b> · <a href=/>clear</a>": "Etiqueta <b>#{tag}</b> · <a href=/>limpar</a>",
     "No notes for this search.": "Sem notas para esta pesquisa.",
-    "No notes yet. Record one on the device and it shows up here once uploaded.":
-        "Sem notas ainda. Grava uma no aparelho e ela aparece aqui depois de enviada.",
+    "No notes yet. Record one on the device and it shows up here once uploaded, or <a href=/upload>upload a file</a>.":
+        "Sem notas ainda. Grava uma no aparelho e ela aparece aqui depois de enviada, ou "
+        "<a href=/upload>carrega um ficheiro</a>.",
     "Untitled note": "Nota sem título",
     "Processing…": "A processar…",
     "1 task": "1 tarefa",
@@ -311,6 +312,39 @@ PT: dict[str, str] = {
         " Atenção: está carregado com contexto {loaded} e aqui está {ctx}; ao usar este valor "
         "o Ollama recarrega o modelo.",
     " Already loaded in memory.": " Já está carregado em memória.",
+    # --- notes from files (uploads.py, media.py)
+    "Upload": "Carregar",
+    "Upload a file": "Carregar um ficheiro",
+    "Add a note from an audio or video file instead of the recorder: a voice message, a call or meeting recorded on the phone or computer, a video.":
+        "Cria uma nota a partir de um ficheiro de áudio ou vídeo em vez do gravador: uma mensagem "
+        "de voz, uma chamada ou reunião gravada no telemóvel ou no computador, um vídeo.",
+    "Only the sound is kept. The note is transcribed and summarised like a recording, one at a time. Up to {mb} MB per file.":
+        "Só se guarda o som. A nota é transcrita e resumida como uma gravação, uma de cada vez. "
+        "Até {mb} MB por ficheiro.",
+    "ffmpeg is not installed on the server, so files cannot be converted. The Docker image includes it.":
+        "O ffmpeg não está instalado no servidor, por isso não é possível converter ficheiros. "
+        "A imagem Docker já o inclui.",
+    "Files": "Ficheiros",
+    "Audio: m4a, mp3, wav, ogg/opus, flac, aac, amr, wma. Video: mp4, mov, mkv, webm, avi, 3gp.":
+        "Áudio: m4a, mp3, wav, ogg/opus, flac, aac, amr, wma. Vídeo: mp4, mov, mkv, webm, avi, 3gp.",
+    "This page needs JavaScript.": "Esta página precisa de JavaScript.",
+    "Uploading {pct}%…": "A enviar {pct}%…",
+    "Converting the sound…": "A converter o som…",
+    "Added": "Adicionada",
+    "Already uploaded": "Já tinha sido carregado",
+    "open the note": "abrir a nota",
+    "Failed": "Falhou",
+    "Connection lost: try again.": "A ligação caiu: tenta outra vez.",
+    "Too large": "Demasiado grande",
+    "ffmpeg is not installed on the server.": "O ffmpeg não está instalado no servidor.",
+    "The file is larger than {mb} MB.": "O ficheiro tem mais de {mb} MB.",
+    "The file is empty.": "O ficheiro está vazio.",
+    "The file took too long to convert.": "O ficheiro demorou demasiado a converter.",
+    "This file is not a supported audio or video file.":
+        "Este ficheiro não é um áudio ou vídeo suportado.",
+    "This file has no sound.": "Este ficheiro não tem som.",
+    "The sound of this file could not be converted.": "Não foi possível converter o som deste ficheiro.",
+    "Uploaded file": "Ficheiro carregado",
 }
 
 CATALOGS: dict[str, dict[str, str]] = {"en": {}, "pt": PT}

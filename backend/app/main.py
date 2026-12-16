@@ -22,6 +22,7 @@ from . import firmware
 from .ops import Busy, NoteOps
 from .runtime import Runtime
 from .settings_page import make_settings_router
+from .uploads import make_upload_router
 from .worker import Summarizer, Transcriber, Worker
 
 log = logging.getLogger("api")
@@ -80,6 +81,7 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
     app.state.db, app.state.worker, app.state.settings, app.state.runtime = db, worker, s, rt
     app.include_router(make_settings_router(db, s, rt, worker))
     app.include_router(make_router(db, s, rt, worker, ops))
+    app.include_router(make_upload_router(db, s, rt, worker))
 
     def check_token(authorization: str | None):
         expected = f"Bearer {rt.device_token}"

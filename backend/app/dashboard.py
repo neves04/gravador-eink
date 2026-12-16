@@ -51,11 +51,11 @@ def make_router(db: DB, s, rt, worker, ops: NoteOps) -> APIRouter:
             body.append(f"<p>{_('Tag <b>#{tag}</b> · <a href=/>clear</a>', tag=esc(tag))}</p>")
         if not rows:
             body.append("<p class=mut>" + (_("No notes for this search.") if q or kind or tag else
-                        _("No notes yet. Record one on the device and it shows up here once uploaded.")) + "</p>")
+                        _("No notes yet. Record one on the device and it shows up here once uploaded, or <a href=/upload>upload a file</a>.")) + "</p>")
         for rec in rows:
             note = json.loads(rec["note_json"]) if rec.get("note_json") else None
-            title = rec.get("title") or (_("Untitled note") if rec["status"] in ("done", "error")
-                                         else _("Processing…"))
+            title = rec.get("title") or rec.get("source_name") or (
+                _("Untitled note") if rec["status"] in ("done", "error") else _("Processing…"))
             pills = [f"<span class=pill>{kind_label(_, rec.get('kind'))}</span>"] if note else []
             if rec["status"] != "done":
                 cls = "pill err" if rec["status"] == "error" else "pill"
@@ -119,6 +119,8 @@ def make_router(db: DB, s, rt, worker, ops: NoteOps) -> APIRouter:
         b = [f"<p><a href='/'>← {_('Notes')}</a></p><h1>{esc(title)}</h1>",
              f"<div class='row mut'><span>{when(rec)} · {duration(_, rec)} · "
              f"{kind_label(_, rec.get('kind'))}</span>"]
+        if rec.get("source_name"):
+            b.append(f"<span class=pill title='{_('Uploaded file')}'>{esc(rec['source_name'])}</span>")
         if rec["status"] != "done":
             cls = "pill err" if rec["status"] == "error" else "pill"
             b.append(f"<span class='{cls}'>{_(rec['status'])}</span>")
