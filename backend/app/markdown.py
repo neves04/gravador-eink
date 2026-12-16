@@ -9,8 +9,27 @@ from datetime import datetime, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-KIND_LABEL = {"nota": "Nota", "reuniao": "Reunião", "chamada": "Chamada", "ideia": "Ideia",
-              "lista": "Lista", "outro": "Outro"}
+from . import i18n
+
+# Kind ids are stored in the database (Portuguese for historical reasons); labels are
+# English source strings, translated with i18n.
+KIND_LABEL = {"nota": "Note", "reuniao": "Meeting", "chamada": "Call", "ideia": "Idea",
+              "lista": "List", "outro": "Other"}
+
+MD = {  # Markdown file texts per summary language
+    "en": {"note": "Note {id}", "summary": "Summary", "participants": "Participants",
+           "probable": "probable", "decisions": "Decisions", "tasks": "Tasks", "due": "due",
+           "key_points": "Key points", "open": "Open questions", "transcript": "Transcript",
+           "untranscribed": "(not transcribed yet)",
+           "footer": "Summary generated automatically from the transcript; who said what is "
+                     "deduced from the content and may be wrong."},
+    "pt": {"note": "Nota {id}", "summary": "Resumo", "participants": "Participantes",
+           "probable": "provável", "decisions": "Decisões", "tasks": "Tarefas", "due": "prazo",
+           "key_points": "Pontos principais", "open": "Em aberto", "transcript": "Transcrição",
+           "untranscribed": "(ainda não transcrita)",
+           "footer": "Resumo gerado automaticamente a partir da transcrição; quem disse o "
+                     "quê é deduzido do conteúdo e pode estar errado."},
+}
 
 
 def local_time(rec: dict, tz: str) -> datetime:
@@ -30,10 +49,12 @@ def _yaml_str(s: str) -> str:
     return json.dumps(s, ensure_ascii=False)  # a JSON string is a valid YAML scalar
 
 
-def render(rec: dict, tz: str, tasks_done: set[str] | None = None) -> str:
+def render(rec: dict, tz: str, tasks_done: set[str] | None = None, lang: str = "pt") -> str:
+    t_ = MD.get(lang, MD["en"])
+    _ = i18n.translator(lang)
     note = json.loads(rec["note_json"]) if rec.get("note_json") else None
     when = local_time(rec, tz)
-    title = (note or {}).get("title") or f"Nota {rec['id']}"
+    title = (note or {}).get("title") or t_["note"].format(id=rec["id"])
     tasks_done = tasks_done or set()
     fm = [
         "---",
@@ -50,44 +71,44 @@ def render(rec: dict, tz: str, tasks_done: set[str] | None = None) -> str:
     fm += [f"source: {_yaml_str(rec.get('device_id') or 'gravador')}", "---", ""]
 
     out = fm + [f"# {title}", ""]
-    meta = f"{KIND_LABEL.get((note or {}).get('kind'), 'Nota')} · {when:%d/%m/%Y %H:%M} · "
+    meta = f"{_(KIND_LABEL.get((note or {}).get('kind'), 'Note'))} · {when:%d/%m/%Y %H:%M} · "
     dur = round(rec.get("duration_s") or 0)
     meta += f"{dur // 60} min {dur % 60:02d} s" if dur >= 60 else f"{dur} s"
     out += [f"*{meta}*", ""]
 
     if note:
-        out += ["## Resumo", "", note["summary"], ""]
+        prob = f" ({t_['probable']})"
+        out += [f"## {t_['summary']}", "", note["summary"], ""]
         if note["participants"]:
-            names = [p["name"] + (" (provável)" if p["evidence"] == "inferred" else "")
+            names = [p["name"] + (prob if p["evidence"] == "inferred" else "")
                      for p in note["participants"]]
-            out += ["**Participantes:** " + ", ".join(names), ""]
+            out += [f"**{t_['participants']}:** " + ", ".join(names), ""]
         if note["decisions"]:
-            out += ["## Decisões", ""] + [f"- {d}" for d in note["decisions"]] + [""]
+            out += [f"## {t_['decisions']}", ""] + [f"- {d}" for d in note["decisions"]] + [""]
         if note["tasks"]:
-            out += ["## Tarefas", ""]
+            out += [f"## {t_['tasks']}", ""]
             for t in note["tasks"]:
                 box = "x" if t["text"] in tasks_done else " "
                 extra = []
                 if t.get("owner"):
-                    extra.append(t["owner"] + (" (provável)" if t.get("owner_inferred") else ""))
+                    extra.append(t["owner"] + (prob if t.get("owner_inferred") else ""))
                 if t.get("due"):
-                    extra.append(f"prazo: {t['due']}")
+                    extra.append(f"{t_['due']}: {t['due']}")
                 out.append(f"- [{box}] {t['text']}" + (f" — {', '.join(extra)}" if extra else ""))
             out.append("")
         if note["key_points"]:
-            out += ["## Pontos principais", ""]
+            out += [f"## {t_['key_points']}", ""]
             for k in note["key_points"]:
                 who = ""
                 if k.get("speaker"):
-                    who = f"**{k['speaker']}{' (provável)' if k.get('speaker_inferred') else ''}:** "
+                    who = f"**{k['speaker']}{prob if k.get('speaker_inferred') else ''}:** "
                 out.append(f"- {who}{k['text']}")
             out.append("")
         if note["open_questions"]:
-            out += ["## Em aberto", ""] + [f"- {q}" for q in note["open_questions"]] + [""]
-    out += ["## Transcrição", "", rec.get("transcript") or "*(ainda não transcrita)*", ""]
+            out += [f"## {t_['open']}", ""] + [f"- {q}" for q in note["open_questions"]] + [""]
+    out += [f"## {t_['transcript']}", "", rec.get("transcript") or f"*{t_['untranscribed']}*", ""]
     if note:
-        out += ["---", "*Resumo gerado automaticamente a partir da transcrição; quem disse o "
-                "quê é deduzido do conteúdo e pode estar errado.*", ""]
+        out += ["---", f"*{t_['footer']}*", ""]
     return "\n".join(out)
 
 
@@ -99,14 +120,15 @@ def path_for(rec: dict, tz: str) -> str:
     return f"{when:%Y}/{when:%m}/{name}"
 
 
-def write(notes_dir: Path, rec: dict, tz: str, tasks_done: set[str] | None = None) -> str:
+def write(notes_dir: Path, rec: dict, tz: str, tasks_done: set[str] | None = None,
+          lang: str = "pt") -> str:
     """Writes the file atomically; removes the previous file if the name changed.
     Returns the new relative path."""
     rel = path_for(rec, tz)
     dest = notes_dir / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
     tmp = dest.with_suffix(".md.tmp")
-    tmp.write_text(render(rec, tz, tasks_done), encoding="utf-8")
+    tmp.write_text(render(rec, tz, tasks_done, lang), encoding="utf-8")
     os.replace(tmp, dest)
     old = rec.get("md_path")
     if old and old != rel:

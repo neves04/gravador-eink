@@ -1,6 +1,7 @@
 #include "wifi.h"
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "esp_event.h"
 #include "esp_log.h"
@@ -15,7 +16,8 @@ static const char *TAG = "wifi";
 #define BIT_FAIL  BIT1
 
 static EventGroupHandle_t s_ev;
-static bool s_inited, s_started;
+static bool s_inited, s_started, s_ap;
+static esp_netif_t *s_ap_netif;
 static volatile uint8_t s_reason;
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -95,11 +97,80 @@ esp_err_t wifi_up(const char *ssid, const char *pass, int timeout_ms)
 void wifi_down(void)
 {
     if (!s_started) return;
+    if (s_ap) {  // the setup portal keeps its access point: only leave the home network
+        esp_wifi_disconnect();
+        xEventGroupClearBits(s_ev, BIT_UP);
+        return;
+    }
     esp_wifi_disconnect();
     esp_wifi_stop();
     s_started = false;
     xEventGroupClearBits(s_ev, BIT_UP);
     ESP_LOGI(TAG, "off");
+}
+
+esp_err_t wifi_ap_start(const char *ssid, const char *pass)
+{
+    esp_err_t err = init_once();
+    if (err != ESP_OK) return err;
+    if (!s_ap_netif) s_ap_netif = esp_netif_create_default_wifi_ap();
+    if (s_started) {
+        esp_wifi_disconnect();
+        esp_wifi_stop();
+        s_started = false;
+    }
+    wifi_config_t ap = { 0 };
+    snprintf((char *)ap.ap.ssid, sizeof(ap.ap.ssid), "%s", ssid);
+    ap.ap.ssid_len = strlen(ssid);
+    snprintf((char *)ap.ap.password, sizeof(ap.ap.password), "%s", pass);
+    ap.ap.channel = 1;
+    ap.ap.max_connection = 2;
+    ap.ap.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+    ap.ap.pmf_cfg.required = false;
+    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
+    ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &ap));
+    ESP_ERROR_CHECK(esp_wifi_start());
+    s_started = s_ap = true;
+    ESP_LOGI(TAG, "access point %s up", ssid);
+    return ESP_OK;
+}
+
+void wifi_ap_stop(void)
+{
+    if (!s_ap) return;
+    s_ap = false;
+    esp_wifi_disconnect();
+    esp_wifi_stop();
+    esp_wifi_set_mode(WIFI_MODE_STA);
+    s_started = false;
+    xEventGroupClearBits(s_ev, BIT_UP);
+    ESP_LOGI(TAG, "access point off");
+}
+
+int wifi_scan(wifi_net_t *out, int max)
+{
+    if (!s_started) return 0;
+    wifi_scan_config_t sc = { .show_hidden = false };
+    if (esp_wifi_scan_start(&sc, true) != ESP_OK) return 0;
+    uint16_t n = 0;
+    esp_wifi_scan_get_ap_num(&n);
+    wifi_ap_record_t *recs = calloc(n ? n : 1, sizeof(*recs));
+    if (!recs) { esp_wifi_clear_ap_list(); return 0; }
+    esp_wifi_scan_get_ap_records(&n, recs);
+    int k = 0;
+    for (int i = 0; i < n; i++) {  // sorted by signal; drop hidden and duplicate names
+        const char *name = (const char *)recs[i].ssid;
+        if (!name[0]) continue;
+        bool dup = false;
+        for (int j = 0; j < k && !dup; j++) dup = !strcmp(out[j].ssid, name);
+        if (dup || k >= max) continue;
+        snprintf(out[k].ssid, sizeof(out[k].ssid), "%s", name);
+        out[k].rssi = recs[i].rssi;
+        out[k].open = recs[i].authmode == WIFI_AUTH_OPEN;
+        k++;
+    }
+    free(recs);
+    return k;
 }
 
 bool wifi_is_up(void)

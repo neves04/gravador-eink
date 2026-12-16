@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "lang.h"
 #include "app.h"
 #include "board_power.h"
 #include "buttons.h"
@@ -8,6 +9,8 @@
 #include "recq.h"
 #include "storage.h"
 #include "sync.h"
+#include "portal.h"
+#include "qrcode.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -19,9 +22,12 @@
 #define MESSAGE_MS         6000
 
 static const char *TAG = "ui";
-static const char *WDAY[] = { "dom", "seg", "ter", "qua", "qui", "sex", "sáb" };
-static const char *MON[] = { "jan", "fev", "mar", "abr", "mai", "jun",
-                             "jul", "ago", "set", "out", "nov", "dez" };
+static const char *WDAY_PT[] = { "dom", "seg", "ter", "qua", "qui", "sex", "sáb" };
+static const char *MON_PT[] = { "jan", "fev", "mar", "abr", "mai", "jun",
+                                "jul", "ago", "set", "out", "nov", "dez" };
+static const char *WDAY_EN[] = { "Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat" };
+static const char *MON_EN[] = { "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                                "Jul", "Aug", "Sep", "Oct", "Nov", "Dec" };
 
 static char s_msg[40];
 static int64_t s_msg_until;
@@ -47,6 +53,12 @@ static void fmt_duration(char *buf, size_t len, float secs)
     if (s >= 3600) snprintf(buf, len, "%dh%02d", s / 3600, (s / 60) % 60);
     else if (s >= 60) snprintf(buf, len, "%d min", s / 60);
     else snprintf(buf, len, "%d s", s);
+}
+
+// Medium font when the text fits the screen width, else the small one.
+static const font_t *fit(const char *s)
+{
+    return gfx_text_width(&font_medium, s) <= EPD_W - 6 ? &font_medium : &font_small;
 }
 
 static void top_bar(const char *title)
@@ -92,35 +104,39 @@ static void draw_home(void)
     if (g_app.time_valid) {
         snprintf(buf, sizeof(buf), "%02d:%02d", lt.tm_hour, lt.tm_min);
         gfx_text_aligned(20, &font_big, buf, GFX_CENTER, GFX_BLACK);
-        snprintf(buf, sizeof(buf), "%s, %d %s", WDAY[lt.tm_wday], lt.tm_mday, MON[lt.tm_mon]);
+        if (g_lang == LANG_PT) snprintf(buf, sizeof(buf), "%s, %d %s", WDAY_PT[lt.tm_wday], lt.tm_mday, MON_PT[lt.tm_mon]);
+        else snprintf(buf, sizeof(buf), "%s, %s %d", WDAY_EN[lt.tm_wday], MON_EN[lt.tm_mon], lt.tm_mday);
     } else {
         gfx_text_aligned(20, &font_big, "--:--", GFX_CENTER, GFX_BLACK);
-        snprintf(buf, sizeof(buf), "hora por acertar");
+        snprintf(buf, sizeof(buf), L("clock not set", "hora por acertar"));
     }
     gfx_text_aligned(72, &font_small, buf, GFX_CENTER, GFX_BLACK);
 
     int pend = recq_pending_count();
-    if (pend == 0) snprintf(buf, sizeof(buf), "Tudo enviado");
-    else snprintf(buf, sizeof(buf), pend == 1 ? "1 nota por enviar" : "%d notas por enviar", pend);
+    if (pend == 0) snprintf(buf, sizeof(buf), L("All uploaded", "Tudo enviado"));
+    else snprintf(buf, sizeof(buf), pend == 1 ? L("1 note to upload", "1 nota por enviar") : L("%d notes to upload", "%d notas por enviar"), pend);
     gfx_text_aligned(98, &font_medium, buf, GFX_CENTER, GFX_BLACK);
 
     fmt_duration(dur, sizeof(dur), recorder_remaining_s());
-    snprintf(buf, sizeof(buf), "Cabem ~%s", dur);
+    snprintf(buf, sizeof(buf), L("Room for ~%s", "Cabem ~%s"), dur);
     gfx_text_aligned(122, &font_small, buf, GFX_CENTER, GFX_BLACK);
 
     gfx_hline(0, 144, EPD_W, GFX_BLACK);
     int64_t now_ms = esp_timer_get_time() / 1000;
     if (s_msg[0] && now_ms < s_msg_until) {
         gfx_fill_rect(0, 145, EPD_W, 34, GFX_BLACK);
-        gfx_text_aligned(153, &font_medium, s_msg, GFX_CENTER, GFX_WHITE);
+        gfx_text_aligned(153, fit(s_msg), s_msg, GFX_CENTER, GFX_WHITE);
     } else if (sync_uploading() > 0) {
         s_msg[0] = 0;
         int n = sync_uploading();
-        snprintf(buf, sizeof(buf), n == 1 ? "A enviar 1 nota..." : "A enviar %d notas...", n);
+        snprintf(buf, sizeof(buf), n == 1 ? L("Uploading 1 note...", "A enviar 1 nota...") : L("Uploading %d notes...", "A enviar %d notas..."), n);
         gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
+    } else if (!sync_configured()) {
+        s_msg[0] = 0;  // first use: say how to connect it
+        gfx_text_aligned(154, &font_small, L("BOOT 5s: set up Wi-Fi", "BOOT 5s: ligar ao Wi-Fi"), GFX_CENTER, GFX_BLACK);
     } else if (sync_state() == SYNC_ERROR && pend > 0 && sync_last_error()) {
         s_msg[0] = 0;
-        snprintf(buf, sizeof(buf), "Por enviar: %s", sync_last_error());
+        snprintf(buf, sizeof(buf), L("Not sent: %s", "Por enviar: %s"), sync_last_error());
         gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
     } else {
         s_msg[0] = 0;
@@ -134,29 +150,33 @@ static void draw_home(void)
                 snprintf(when, sizeof(when), "%d/%d %02d:%02d", l.tm_mday, l.tm_mon + 1, l.tm_hour, l.tm_min);
             }
             int s = last.dur_ms / 1000;
-            snprintf(buf, sizeof(buf), "Última: %s · %d:%02d", when, s / 60, s % 60);
+            snprintf(buf, sizeof(buf), L("Last: %s · %d:%02d", "Última: %s · %d:%02d"), when, s / 60, s % 60);
         } else {
-            snprintf(buf, sizeof(buf), "Ainda sem notas");
+            snprintf(buf, sizeof(buf), L("No notes yet", "Ainda sem notas"));
         }
         gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
     }
-    gfx_text_aligned(183, &font_small, "PWR gravar · BOOT menu", GFX_CENTER, GFX_BLACK);
+    gfx_text_aligned(183, &font_small, L("PWR record · BOOT menu", "PWR gravar · BOOT menu"), GFX_CENTER, GFX_BLACK);
 }
 
 static void draw_tasks(void)
 {
     gfx_clear(GFX_WHITE);
-    top_bar("Tarefas");
+    top_bar(L("Tasks", "Tarefas"));
     FILE *f = fopen(SYNC_TASKS_FILE, "r");
     if (!f) {
         gfx_text_wrap(6, 30, 188, 7, &font_small,
                       sync_configured()
-                          ? "Ainda sem tarefas.\n\nAs tarefas das tuas notas aparecem aqui depois "
-                            "de sincronizar (BOOT 2s)."
-                          : "Ainda sem tarefas.\n\nConfigura o Wi-Fi e o servidor para receberes "
-                            "as tarefas das tuas notas.",
+                          ? L("No tasks yet.\n\nTasks from your notes show up here after a sync "
+                              "(BOOT 2s).",
+                              "Ainda sem tarefas.\n\nAs tarefas das tuas notas aparecem aqui depois "
+                              "de sincronizar (BOOT 2s).")
+                          : L("No tasks yet.\n\nSet up Wi-Fi and the server (BOOT 5s) to get the "
+                              "tasks from your notes.",
+                              "Ainda sem tarefas.\n\nConfigura o Wi-Fi e o servidor (BOOT 5s) para "
+                              "receberes as tarefas das tuas notas."),
                       GFX_BLACK);
-        gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
+        gfx_text_aligned(183, &font_small, L("BOOT: next", "BOOT: seguinte"), GFX_CENTER, GFX_BLACK);
         return;
     }
     char line[420];
@@ -179,32 +199,32 @@ static void draw_tasks(void)
     }
     fclose(f);
     if (total == 0) {
-        gfx_text_wrap(6, 30, 188, 4, &font_small, "Nada por fazer.", GFX_BLACK);
+        gfx_text_wrap(6, 30, 188, 4, &font_small, L("Nothing to do.", "Nada por fazer."), GFX_BLACK);
     } else if (shown < total) {
         char more[40];
-        snprintf(more, sizeof(more), "+%d no servidor", total - shown);
+        snprintf(more, sizeof(more), L("+%d on the server", "+%d no servidor"), total - shown);
         gfx_text_aligned(165, &font_small, more, GFX_RIGHT, GFX_BLACK);
     }
-    gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
+    gfx_text_aligned(183, &font_small, L("BOOT: next", "BOOT: seguinte"), GFX_CENTER, GFX_BLACK);
 }
 
 static void draw_help(void)
 {
-    static const char *lines[][2] = {
-        { "PWR", "gravar / parar" },
-        { "BOOT", "ecrã seguinte" },
-        { "BOOT 2s", "sincronizar" },
-        { "PWR 5s", "dormir" },
-        { "PWR+BOOT 10s", "repor fábrica" },
+    const char *lines[][2] = {  // not static: picked in the current language
+        { "PWR", L("record / stop", "gravar / parar") },
+        { "BOOT", L("next screen", "ecrã seguinte") },
+        { "BOOT 2s", L("sync now", "sincronizar") },
+        { "BOOT 5s", L("set up Wi-Fi and server", "configurar Wi-Fi e servidor") },
+        { "PWR 5s", L("sleep", "dormir") },
+        { "PWR+BOOT 10s", L("erase settings", "apagar definições") },
     };
     gfx_clear(GFX_WHITE);
-    top_bar("Ajuda");
-    for (int i = 0; i < 5; i++) {
-        int y = 26 + i * 29;
+    top_bar(L("Help", "Ajuda"));
+    for (int i = 0; i < 6; i++) {
+        int y = 25 + i * 26;
         gfx_text(6, y, &font_medium, lines[i][0], GFX_BLACK);
         gfx_text(6, y + 15 - 1, &font_small, lines[i][1], GFX_BLACK);
     }
-    gfx_text_aligned(183, &font_small, "BOOT: seguinte", GFX_CENTER, GFX_BLACK);
 }
 
 static void draw_audio(recorder_state_t st)
@@ -218,7 +238,7 @@ static void draw_audio(recorder_state_t st)
             for (int dx = -7; dx <= 7; dx++)
                 if (dx * dx + dy * dy <= 49) gfx_pixel(20 + dx, 17 + dy, GFX_WHITE);
     }
-    const char *title = st == RECORDER_FINISHING ? "A GUARDAR" : rec ? "A GRAVAR" : "A OUVIR";
+    const char *title = st == RECORDER_FINISHING ? L("SAVING", "A GUARDAR") : rec ? L("RECORDING", "A GRAVAR") : L("PLAYING", "A OUVIR");
     gfx_text(rec ? 36 : 10, 7, &font_medium, title, GFX_WHITE);
     if (rec) {
         int w = gfx_text_width(&font_small, recorder_target());
@@ -231,7 +251,7 @@ static void draw_audio(recorder_state_t st)
     gfx_text_aligned(50, &font_big, buf, GFX_CENTER, GFX_BLACK);
     if (rec) {
         fmt_duration(dur, sizeof(dur), recorder_remaining_s());
-        snprintf(buf, sizeof(buf), "cabem mais ~%s", dur);
+        snprintf(buf, sizeof(buf), L("~%s left", "cabem mais ~%s"), dur);
         gfx_text_aligned(104, &font_small, buf, GFX_CENTER, GFX_BLACK);
     }
 
@@ -240,7 +260,56 @@ static void draw_audio(recorder_state_t st)
     gfx_fill_rect(12, 130, 176 * lvl / 100, 14, GFX_BLACK);
     for (int x = 10; x <= 190; x += 30) gfx_vline(x, 147, 4, GFX_BLACK);
 
-    gfx_text_aligned(176, &font_small, rec ? "PWR para parar" : "BOOT para parar", GFX_CENTER, GFX_BLACK);
+    gfx_text_aligned(176, &font_small, rec ? L("PWR to stop", "PWR para parar") : L("BOOT to stop", "BOOT para parar"), GFX_CENTER, GFX_BLACK);
+}
+
+// --- setup portal screen ----------------------------------------------------------
+
+static uint8_t s_qr[41 * 41];  // modules of the last QR code (version <= 6)
+static int s_qr_size;
+
+static void qr_store(esp_qrcode_handle_t q)
+{
+    s_qr_size = esp_qrcode_get_size(q);
+    if (s_qr_size > 41) s_qr_size = 0;
+    for (int y = 0; y < s_qr_size; y++)
+        for (int x = 0; x < s_qr_size; x++) s_qr[y * 41 + x] = esp_qrcode_get_module(q, x, y);
+}
+
+static void draw_setup(void)
+{
+    gfx_clear(GFX_WHITE);
+    top_bar(L("Setup", "Configuração"));
+    portal_state_t st = portal_state();
+    if (st == PORTAL_WAITING) {
+        // Scanning the code joins the recorder's network; the phone then opens the page.
+        char wifi[96];
+        snprintf(wifi, sizeof(wifi), "WIFI:T:WPA;S:%s;P:%s;;", portal_ssid(), portal_password());
+        esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+        cfg.display_func = qr_store;
+        cfg.max_qrcode_version = 6;
+        s_qr_size = 0;
+        esp_qrcode_generate(&cfg, wifi);
+        // White margin around the code (quiet zone): scanners need it.
+        int scale = s_qr_size ? 87 / s_qr_size : 0, x0 = 9, y0 = 31;
+        for (int y = 0; y < s_qr_size; y++)
+            for (int x = 0; x < s_qr_size; x++)
+                if (s_qr[y * 41 + x]) gfx_fill_rect(x0 + x * scale, y0 + y * scale, scale, scale, GFX_BLACK);
+        int tx = x0 + s_qr_size * scale + 10;
+        gfx_text_wrap(tx, 36, EPD_W - tx - 2, 5, &font_small,
+                      L("Scan with your phone camera", "Lê com a câmara do telemóvel"), GFX_BLACK);
+        char buf[48];
+        snprintf(buf, sizeof(buf), L("Network: %s", "Rede: %s"), portal_ssid());
+        gfx_text(4, 124, &font_small, buf, GFX_BLACK);
+        snprintf(buf, sizeof(buf), "Password: %s", portal_password());
+        gfx_text(4, 141, &font_small, buf, GFX_BLACK);
+        gfx_text(4, 158, &font_small, L("Page: 192.168.4.1", "Página: 192.168.4.1"), GFX_BLACK);
+    } else {
+        const char *head = st == PORTAL_TESTING ? L("Testing...", "A testar...") : st == PORTAL_OK ? L("All set!", "Tudo certo!") : L("It did not work", "Não funcionou");
+        gfx_text_aligned(34, &font_medium, head, GFX_CENTER, GFX_BLACK);
+        gfx_text_wrap(6, 62, 188, 6, &font_small, portal_message(), GFX_BLACK);
+    }
+    gfx_text_aligned(183, &font_small, L("BOOT 5s: exit", "BOOT 5s: sair"), GFX_CENTER, GFX_BLACK);
 }
 
 void ui_render(screen_t screen)
@@ -248,6 +317,7 @@ void ui_render(screen_t screen)
     recorder_state_t st = recorder_state();
     int mode = st != RECORDER_IDLE ? 100 + (st == RECORDER_PLAYING) : screen;
     if (st != RECORDER_IDLE) draw_audio(st);
+    else if (portal_active()) { draw_setup(); mode = 50 + portal_state(); }
     else if (screen == SCREEN_TASKS) draw_tasks();
     else if (screen == SCREEN_HELP) draw_help();
     else draw_home();
@@ -258,16 +328,17 @@ void ui_render(screen_t screen)
     show(full);
 }
 
-void ui_sleep_screen(void)
+void ui_sleep_screen(const char *why)
 {
     gfx_clear(GFX_WHITE);
-    top_bar("A dormir");
-    gfx_text_aligned(70, &font_medium, "A dormir", GFX_CENTER, GFX_BLACK);
-    gfx_text_aligned(100, &font_small, "PWR acorda", GFX_CENTER, GFX_BLACK);
+    top_bar(L("Sleeping", "A dormir"));
+    const char *head = why ? why : L("Sleeping", "A dormir");
+    gfx_text_aligned(70, fit(head), head, GFX_CENTER, GFX_BLACK);
+    gfx_text_aligned(100, &font_small, L("PWR wakes up", "PWR acorda"), GFX_CENTER, GFX_BLACK);
     int pend = recq_pending_count();
     if (pend) {
         char buf[32];
-        snprintf(buf, sizeof(buf), "%d por enviar", pend);
+        snprintf(buf, sizeof(buf), L("%d to upload", "%d por enviar"), pend);
         gfx_text_aligned(130, &font_small, buf, GFX_CENTER, GFX_BLACK);
     }
     show(true);

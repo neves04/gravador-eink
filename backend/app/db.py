@@ -39,6 +39,21 @@ CREATE TABLE IF NOT EXISTS tasks (
     done_at     INTEGER
 );
 CREATE INDEX IF NOT EXISTS tasks_open ON tasks(done, rec_id);
+-- Settings saved from the dashboard (see runtime.py) and other small server state.
+CREATE TABLE IF NOT EXISTS config (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+-- Last report from each recorder (sent with every sync).
+CREATE TABLE IF NOT EXISTS devices (
+    id          TEXT PRIMARY KEY,
+    last_seen   INTEGER NOT NULL,
+    firmware    TEXT,
+    battery_mv  INTEGER,
+    rssi        INTEGER,
+    pending     INTEGER,
+    ip          TEXT
+);
 """
 
 # Columns added after the first release; created on start-up if missing.
@@ -145,6 +160,33 @@ class DB:
             r = c.execute(f"SELECT MIN(next_attempt_at) t FROM recordings WHERE status IN ({marks})",
                           stages).fetchone()
         return r["t"]
+
+    # --- config and devices --------------------------------------------------------
+
+    def config_get(self, key: str) -> str | None:
+        with self.conn() as c:
+            r = c.execute("SELECT value FROM config WHERE key = ?", (key,)).fetchone()
+        return r["value"] if r else None
+
+    def config_set(self, key: str, value: str | None):
+        with self.conn() as c:
+            if value is None:
+                c.execute("DELETE FROM config WHERE key = ?", (key,))
+            else:
+                c.execute("INSERT INTO config (key, value) VALUES (?, ?) "
+                          "ON CONFLICT(key) DO UPDATE SET value = excluded.value", (key, value))
+
+    def device_seen(self, dev_id: str, **fields):
+        cols = ["id", "last_seen", *fields]
+        vals = [dev_id, now(), *fields.values()]
+        sets = ", ".join(f"{k} = excluded.{k}" for k in cols[1:])
+        with self.conn() as c:
+            c.execute(f"INSERT INTO devices ({', '.join(cols)}) VALUES ({', '.join('?' for _ in cols)}) "
+                      f"ON CONFLICT(id) DO UPDATE SET {sets}", vals)
+
+    def devices(self):
+        with self.conn() as c:
+            return [dict(r) for r in c.execute("SELECT * FROM devices ORDER BY last_seen DESC")]
 
     # --- tasks -------------------------------------------------------------------
 

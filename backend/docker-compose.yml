@@ -3,7 +3,10 @@ services:
     build: .
     image: gravador-backend:latest
     restart: unless-stopped
-    env_file: .env
+    # Optional: everything can be set on the settings page instead (see .env.example).
+    env_file:
+      - path: .env
+        required: false
     ports:
       - "${PORT:-8000}:8000"
     volumes:

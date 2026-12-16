@@ -9,4 +9,4 @@ void ui_render(screen_t screen);
 // Short message shown on the home screen for a few seconds.
 void ui_flash_message(const char *msg);
 // Final screen before sleep.
-void ui_sleep_screen(void);
+void ui_sleep_screen(const char *why);  // why: NULL for the plain "A dormir"

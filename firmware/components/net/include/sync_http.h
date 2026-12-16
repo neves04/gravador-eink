@@ -12,10 +12,32 @@ typedef struct {
     char sha256[65];     // checksum the server computed (from the JSON answer)
     int64_t server_time; // UTC epoch from GET /api/v1/status, 0 if unknown
     int server_busy;     // notes the server is still transcribing or summarising
+    char tz[64];         // POSIX TZ string of the server's time zone, "" if unknown
+    char lang[4];        // language the server wants on the recorders, "" to keep ours
+    char fw_version[32]; // firmware published for OTA, "" if none
+    char fw_sha256[65];
+    int fw_size;
 } sync_resp_t;
 
-// GET /api/v1/status: checks the token and returns the server's clock.
-esp_err_t sync_get_status(const char *server, const char *token, sync_resp_t *out);
+// What the device tells the server at every sync (shown on the settings page).
+typedef struct {
+    const char *device_id;
+    const char *firmware;
+    int battery_mv;
+    int rssi;
+    int pending;
+} sync_report_t;
+
+// GET /api/v1/status: checks the token, reports the device state (report may be NULL)
+// and returns the server's clock, time zone and published firmware.
+esp_err_t sync_get_status(const char *server, const char *token, const sync_report_t *report,
+                          sync_resp_t *out);
+
+// Downloads GET /api/v1/firmware into the other OTA partition, checks size and SHA-256
+// and makes it the boot partition (takes effect at the next restart). Aborts (and leaves
+// the running firmware untouched) when abort_fn returns true.
+esp_err_t sync_ota(const char *server, const char *token, const char *sha_hex, int size,
+                   bool (*abort_fn)(void));
 
 // GET /api/v1/tasks: open tasks of the summarised notes, newest first. Writes one line
 // per task to 'out' as "text\towner\tdue\n" (owner/due may be empty), with characters

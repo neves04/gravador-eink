@@ -39,7 +39,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("WHISPER_HOST", "whisper.invalid")
     fake = FakeTranscriber()
     app = create_app(Settings(), fake, start_worker=False)
-    return TestClient(app), app, fake, tmp_path
+    return TestClient(app, headers={"Accept-Language": "pt-PT"}), app, fake, tmp_path
 
 
 def put(client, rec_id, data, sha=None, **headers):
@@ -139,7 +139,7 @@ def test_never_gives_up_on_transient_errors(env):
 def test_unsupported_audio_is_a_permanent_error(env):
     client, app, *_ = env
     from app.whisper_client import WhisperClient
-    app.state.worker.t = WhisperClient("127.0.0.1", 9, "pt")  # never reached
+    app.state.runtime._fixed_t = WhisperClient("127.0.0.1", 9, "pt")  # never reached
     put(client, "f1", sim.make_wav(0.2, rate=8000))
     app.state.worker.run_once()
     rec = app.state.db.get("f1")

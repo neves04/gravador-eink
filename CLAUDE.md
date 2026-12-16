@@ -12,7 +12,9 @@
 ## Conventions
 
 - Repository language is English (README, docs, code comments, logs, commit messages).
-  On-device UI text stays in European Portuguese (pt-PT).
+- User-facing text is translated: English and European Portuguese (pt-PT). Backend: English
+  source strings through `_()` with catalogs in `backend/app/i18n.py` (a test checks every
+  string has a translation). Firmware: `L("English", "Português")` from `main/lang.h`.
 - Commit identity: the GitHub noreply address configured in this repo's local git config.
 
 ## Private context

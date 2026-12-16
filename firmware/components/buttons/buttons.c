@@ -47,6 +47,7 @@ static void tick(void *arg)
                 b->long_sent = b->vlong_sent = false;
             } else {
                 if (!b->consumed && !b->long_sent && !s_combo) emit((btn_id_t)i, BTN_SHORT);
+                else if (!b->consumed && b->long_sent && !b->vlong_sent && !s_combo) emit((btn_id_t)i, BTN_LONG_UP);
                 b->consumed = false;
             }
         }
@@ -115,7 +116,7 @@ bool buttons_pressed(btn_id_t id)
 const char *buttons_describe(const btn_event_t *e)
 {
     static const char *names[] = { "PWR", "BOOT", "PWR+BOOT" };
-    static const char *kinds[] = { "short", "long", "very long" };
+    static const char *kinds[] = { "short", "long", "very long", "long, released" };
     static char buf[32];
     snprintf(buf, sizeof(buf), "%s %s", names[e->id], kinds[e->kind]);
     return buf;

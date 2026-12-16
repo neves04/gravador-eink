@@ -117,6 +117,71 @@ Regras:
 - Listas vazias quando não houver nada (uma nota curta normalmente não tem decisions).
 - Não copies a transcrição; resume."""
 
+SYSTEM_EN = """You organise voice notes and recordings of meetings and calls.
+You get the automatic transcript (Whisper) of a recording. It does not say who is
+speaking and may contain recognition errors. It may be in another language than English.
+
+Answer only with JSON following the given schema, always in English:
+- title: short, concrete title (at most 8 words), no full stop.
+- kind: "reuniao" (meeting) or "chamada" (call) if several people talk; "nota" (note)
+  for one person's reminder or thought; "ideia" (idea), "lista" (list) or "outro"
+  (other) when they fit. Use these exact values.
+- summary: faithful summary in 1 to 5 sentences (more only for long meetings).
+- participants: people taking part in the conversation. evidence "explicit" when the name
+  is said directly to or by the speaker ("Hi, <name>", "I'm <name>"); "inferred" when it
+  is deduced from context.
+- key_points: main ideas that are NOT already decisions or tasks (do not repeat).
+  speaker only when the content tells who said it; speaker_inferred true when deduced.
+- decisions: only choices the group made ("the move is on the 17th"). Who does what is
+  NOT a decision: it goes only to tasks. What was left to decide later goes to
+  open_questions. Usually there are few decisions, or none.
+- tasks: actions to take. owner is who is responsible, only if said or clearly
+  deducible ("<name>, will you handle that?" "Yes, I'll do it." -> owner <name>,
+  owner_inferred true). due is the deadline as said, or null.
+- open_questions: matters left unresolved.
+- tags: 1 to 5 lower-case keywords.
+
+How to deduce who speaks (the transcript does not separate voices):
+- Someone addressed by name ("<name>, could you...?") usually speaks next.
+- In a two-person conversation turns alternate: whoever answers a request ("I have
+  those", "I'll take care of it") is the other person, not the one who asked.
+- Whoever greets, introduces the topics and hands out tasks is usually the same person
+  throughout the meeting (the chair). If someone greets that person by name ("Morning,
+  <name>"), you know their name.
+- Grammatical gender helps in languages that mark it (e.g. Portuguese "obrigada" is said
+  by a woman, "obrigado" by a man). Do not attribute a sentence marked for one gender to
+  someone of the other.
+- Only attribute a sentence or task to someone with a concrete clue: the name said right
+  before (a question addressed to them) or after ("Thanks, <name>"), or grammatical gender
+  when only one person fits. "I can do that" right after a question to the group has NO
+  clue: owner null.
+- When in doubt between two people, use null. A correct null is worth more than a wrong name.
+
+Rules:
+- NEVER invent names, facts, dates or tasks. Only use names that occur in the
+  transcript. <name> in these instructions is a placeholder, not a person. If you do not
+  know who said or does something, use null.
+- Empty lists when there is nothing (a short note usually has no decisions).
+- Do not copy the transcript; summarise."""
+
+MERGE_EN = """You get the partial results (JSON) of consecutive parts of the SAME recording,
+in order. Merge them into a single result with the same schema: one title, a summary of
+the whole recording, participants without repeats, and the decisions, tasks and
+questions of all parts without duplicates. An open question in one part that is
+answered or resolved in another is no longer open. Add nothing that is not in the
+partial results, and no names that do not appear there."""
+
+PROMPTS = {  # summary language -> texts sent to the model
+    "pt": {"system": None, "merge": None, "transcript": "Transcrição:",
+           "part": "Parte {i} de {n} da transcrição:", "partial": "Resultados parciais:",
+           "silent_title": "Gravação sem fala",
+           "silent_summary": "Não foi reconhecida fala nesta gravação."},
+    "en": {"system": SYSTEM_EN, "merge": MERGE_EN, "transcript": "Transcript:",
+           "part": "Part {i} of {n} of the transcript:", "partial": "Partial results:",
+           "silent_title": "Recording without speech",
+           "silent_summary": "No speech was recognised in this recording."},
+}
+
 MERGE = """Recebes os resultados parciais (JSON) de partes consecutivas da MESMA gravação,
 por ordem. Junta-os num único resultado com o mesmo esquema: um só título, um resumo da
 gravação inteira, participantes sem repetições, e as decisões, tarefas e questões de
@@ -207,8 +272,9 @@ class OllamaClient:
     CHARS_PER_TOKEN = 3.0
     RESERVED_TOKENS = 4500
 
-    def __init__(self, url: str, model: str, num_ctx: int, timeout_s: float = 600):
+    def __init__(self, url: str, model: str, num_ctx: int, timeout_s: float = 600, lang: str = "pt"):
         self.url, self.model, self.num_ctx, self.timeout = url.rstrip("/"), model, num_ctx, timeout_s
+        self.lang = lang if lang in PROMPTS else "en"  # language the note is written in
 
     @property
     def max_chars(self) -> int:
@@ -249,22 +315,23 @@ class OllamaClient:
         raise InvalidAnswer(str(last)[:500])
 
     def summarize(self, transcript: str, context: str = "") -> Note:
+        pr = PROMPTS[self.lang]
+        system, merge = pr["system"] or SYSTEM, pr["merge"] or MERGE
         transcript = " ".join(transcript.split())
         if not transcript.strip():
-            return Note(title="Gravação sem fala", kind="outro",
-                        summary="Não foi reconhecida fala nesta gravação.")
+            return Note(title=pr["silent_title"], kind="outro", summary=pr["silent_summary"])
         head = f"{context}\n\n" if context else ""
         parts = split_transcript(transcript, self.max_chars)
         if len(parts) == 1:
-            note = self._ask(SYSTEM, f"{head}Transcrição:\n{transcript}")
+            note = self._ask(system, f"{head}{pr['transcript']}\n{transcript}")
         else:
             log.info("ollama: long transcript (%d chars), %d parts", len(transcript), len(parts))
             partial = []
             for i, p in enumerate(parts, 1):
-                n = self._ask(SYSTEM, f"{head}Parte {i} de {len(parts)} da transcrição:\n{p}")
+                n = self._ask(system, f"{head}{pr['part'].format(i=i, n=len(parts))}\n{p}")
                 partial.append(n.model_dump())
-            note = self._ask(SYSTEM + "\n\n" + MERGE,
-                             f"{head}Resultados parciais:\n"
+            note = self._ask(system + "\n\n" + merge,
+                             f"{head}{pr['partial']}\n"
                              + json.dumps(partial, ensure_ascii=False))
         return drop_invented_names(note, transcript)
 

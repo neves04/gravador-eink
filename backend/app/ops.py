@@ -23,7 +23,7 @@ class NoteOps:
             return None
         if rec["status"] in ("transcribing", "summarizing"):
             raise Busy()
-        if stage == "summary" and rec.get("transcript") is not None and self.worker.llm:
+        if stage == "summary" and rec.get("transcript") is not None and self.worker.rt.summarizer():
             self.db.update(rec_id, status="transcribed", attempts=0, next_attempt_at=0, error=None)
         else:
             self.db.update(rec_id, status="queued", attempts=0, next_attempt_at=0, error=None)

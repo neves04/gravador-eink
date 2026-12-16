@@ -19,9 +19,12 @@ from .whisper_client import AudioFormatError
 
 log = logging.getLogger("worker")
 BACKOFF_S = (60, 120, 300, 900, 1800, 3600)  # then hourly
-MAX_INVALID_ANSWERS = 3
-WEEKDAYS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
-            "sábado", "domingo")  # summarising stops (status error) after this many bad answers
+MAX_INVALID_ANSWERS = 3  # summarising stops (status error) after this many bad answers
+WEEKDAYS = {  # not %A: the container has no locales
+    "pt": ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
+           "sábado", "domingo"),
+    "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+}
 
 
 class Transcriber(Protocol):
@@ -36,19 +39,25 @@ def backoff(attempts: int) -> int:
     return BACKOFF_S[min(attempts, len(BACKOFF_S)) - 1] if attempts > 0 else 0
 
 
-def note_context(rec: dict, s: Settings) -> str:
-    when = markdown.local_time(rec, s.timezone)
+def note_context(rec: dict, tz: str, lang: str = "pt") -> str:
+    """When and how long, so the model can resolve "tomorrow" or "on Friday"."""
+    when = markdown.local_time(rec, tz)
     dur = round(rec.get("duration_s") or 0)
-    day = WEEKDAYS[when.weekday()]  # not %A: the container has no pt_PT locale
-    return (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
-            if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+    if lang == "pt":
+        day = WEEKDAYS["pt"][when.weekday()]
+        return (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
+                if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+    day = WEEKDAYS["en"][when.weekday()]
+    return (f"Recorded on {day}, {when:%Y-%m-%d at %H:%M} ({dur // 60} min {dur % 60} s)."
+            if rec.get("recorded_at") else f"Recording of {dur // 60} min {dur % 60} s.")
 
 
 class Worker:
-    def __init__(self, db: DB, s: Settings, transcriber: Transcriber,
-                 summarizer: Summarizer | None = None):
-        self.db, self.s, self.t, self.llm = db, s, transcriber, summarizer
-        self.stages = ("queued", "transcribed") if summarizer else ("queued",)
+    """rt (runtime.Runtime) provides the current Whisper and Ollama clients, so a change
+    on the settings page applies to the next note without a restart."""
+
+    def __init__(self, db: DB, s: Settings, rt):
+        self.db, self.s, self.rt = db, s, rt
         self._wake = threading.Event()
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._run, name="worker", daemon=True)
@@ -74,7 +83,7 @@ class Worker:
             return
         try:
             done = {t["text"] for t in self.db.tasks(open_only=False, rec_id=rec_id) if t["done"]}
-            rel = markdown.write(self.s.notes_dir, rec, self.s.timezone, done)
+            rel = markdown.write(self.s.notes_dir, rec, self.rt.timezone, done, self.rt.summary_lang)
             if rel != rec.get("md_path"):
                 self.db.update(rec_id, md_path=rel)
         except Exception as e:  # noqa: BLE001
@@ -88,22 +97,31 @@ class Worker:
         self.db.update(rec["id"], status=stage, next_attempt_at=now() + delay,
                        error=f"{type(e).__name__}: {e}"[:500])
 
+    @property
+    def stages(self) -> tuple[str, ...]:
+        """Queues that can be worked on with the current settings."""
+        return (("queued",) if self.rt.transcriber() else ()) + \
+               (("transcribed",) if self.rt.summarizer() else ())
+
     def run_once(self) -> bool:
         """Processes one due stage of one recording. Returns False if nothing was due."""
-        rec = self.db.claim_next(self.stages)
+        stages = self.stages
+        if not stages:
+            return False
+        rec = self.db.claim_next(stages)
         if not rec:
             return False
         if rec["status"] == "transcribing":
-            self._transcribe(rec)
+            self._transcribe(rec, self.rt.transcriber())
         else:
-            self._summarize(rec)
+            self._summarize(rec, self.rt.summarizer())
         return True
 
-    def _transcribe(self, rec: dict):
+    def _transcribe(self, rec: dict, t: Transcriber):
         path = self.s.audio_dir / f"{rec['id']}.wav"
         log.info("transcribing %s (%.0f s, attempt %d)", rec["id"], rec["duration_s"] or 0, rec["attempts"])
         try:
-            text = self.t.transcribe(str(path))
+            text = t.transcribe(str(path))
         except (AudioFormatError, FileNotFoundError) as e:
             log.error("cannot transcribe %s: %s", rec["id"], e)
             self.db.update(rec["id"], status="error", error=f"{type(e).__name__}: {e}"[:500])
@@ -117,11 +135,12 @@ class Worker:
         log.info("transcribed %s: %d characters", rec["id"], len(text))
         self.export(rec["id"])
 
-    def _summarize(self, rec: dict):
+    def _summarize(self, rec: dict, llm: Summarizer):
         log.info("summarising %s (%d characters, attempt %d)", rec["id"],
                  len(rec["transcript"] or ""), rec["attempts"])
         try:
-            note = self.llm.summarize(rec["transcript"] or "", note_context(rec, self.s))
+            note = llm.summarize(rec["transcript"] or "",
+                                 note_context(rec, self.rt.timezone, getattr(llm, "lang", "pt")))
         except InvalidAnswer as e:
             if rec["attempts"] >= MAX_INVALID_ANSWERS:
                 log.error("giving up summarising %s: %s", rec["id"], e)
@@ -148,7 +167,8 @@ class Worker:
                 log.exception("worker error")
                 self._wake.wait(timeout=30)
                 continue
-            due = self.db.next_due(self.stages)
+            stages = self.stages
+            due = self.db.next_due(stages) if stages else None
             wait = 300 if due is None else max(1, min(300, due - now()))
             self._wake.wait(timeout=wait)
             self._wake.clear()

@@ -1,4 +1,5 @@
 #include "recorder.h"
+#include "lang.h"
 #include "app.h"
 #include "audio.h"
 #include "storage.h"
@@ -53,7 +54,7 @@ static void capture_task(void *arg)
     static int16_t chunk[AUDIO_CHUNK];
     while (!s_stop_capture) {
         if (audio_rec_read(chunk, AUDIO_CHUNK) != ESP_OK) {
-            s_error = "Erro no microfone";
+            s_error = L("Microphone error", "Erro no microfone");
             break;
         }
         set_level(chunk, AUDIO_CHUNK);
@@ -77,24 +78,24 @@ static void writer_task(void *arg)
     recq_wav_path(&s_meta, path, sizeof(path));
     wav_writer_t w;
     bool ok = buf && wav_open(&w, path, AUDIO_RATE) == ESP_OK;
-    if (!ok) s_error = "Erro a criar ficheiro";
+    if (!ok) s_error = L("Cannot create file", "Erro a criar ficheiro");
     uint32_t since_sync = 0;
 
     while (ok) {
         size_t n = xStreamBufferReceive(s_ring, buf, WRITE_CHUNK, pdMS_TO_TICKS(100));
         if (n) {
             if (wav_write(&w, buf, n) != ESP_OK) {
-                s_error = storage_has_sd() ? "Erro no cartão" : "Erro na flash";
+                s_error = storage_has_sd() ? L("Card error", "Erro no cartão") : L("Flash error", "Erro na flash");
                 ok = false;
                 break;
             }
             since_sync += n;
             if (since_sync >= SYNC_EVERY_B) {
                 since_sync = 0;
-                if (wav_sync(&w) != ESP_OK) { s_error = "Erro a gravar"; ok = false; break; }
+                if (wav_sync(&w) != ESP_OK) { s_error = L("Write error", "Erro a gravar"); ok = false; break; }
             }
             if (w.data_bytes >= s_limit_bytes && !s_stop_capture) {
-                s_error = "Sem espaço";
+                s_error = L("No space left", "Sem espaço");
                 s_stop_capture = true;
             }
         } else if (s_capture_done) {
@@ -111,7 +112,7 @@ static void writer_task(void *arg)
     xStreamBufferReset(s_ring);
 
     uint32_t bytes = w.f ? w.data_bytes : 0;
-    if (w.f && wav_close(&w) != ESP_OK && !s_error) s_error = "Erro a fechar ficheiro";
+    if (w.f && wav_close(&w) != ESP_OK && !s_error) s_error = L("Cannot close file", "Erro a fechar ficheiro");
     free(buf);
 
     if (bytes == 0) {  // nothing useful: don't leave junk in the queue
@@ -150,7 +151,7 @@ esp_err_t recorder_start(void)
     const char *dir = storage_active_root();
     uint64_t free_b = storage_free_bytes(dir);
     if (free_b < MIN_FREE_BYTES) {
-        s_error = "Sem espaço";
+        s_error = L("No space left", "Sem espaço");
         return ESP_ERR_NO_MEM;
     }
     s_limit_bytes = free_b - RESERVE_BYTES;
@@ -158,12 +159,12 @@ esp_err_t recorder_start(void)
 
     int64_t now = g_app.time_valid ? (int64_t)time(NULL) : 0;
     if (recq_create(dir, now, &s_meta) != ESP_OK) {
-        s_error = "Erro a criar ficheiro";
+        s_error = L("Cannot create file", "Erro a criar ficheiro");
         return ESP_FAIL;
     }
     esp_err_t err = audio_rec_start();
     if (err != ESP_OK) {
-        s_error = "Erro no microfone";
+        s_error = L("Microphone error", "Erro no microfone");
         char meta[64];
         snprintf(meta, sizeof(meta), "%s/%s.meta", s_meta.dir, s_meta.id);
         unlink(meta);
