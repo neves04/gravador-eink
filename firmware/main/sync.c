@@ -2,6 +2,7 @@
 // note, delete it only when the server answers with the same SHA-256, repeat, then
 // turn Wi-Fi off. Failures back off and never touch the recording.
 #include "sync.h"
+#include "lang.h"
 #include "app.h"
 #include "board_power.h"
 #include "netcfg.h"
@@ -144,17 +145,17 @@ static void maybe_update(const sync_resp_t *st)
     }
     snprintf(s_ota_tried, sizeof(s_ota_tried), "%s", st->fw_version);
     ESP_LOGI(TAG, "updating firmware %s -> %s (%d bytes)", mine, st->fw_version, st->fw_size);
-    ui_flash_message("A atualizar...");
+    ui_flash_message(L("Updating...", "A atualizar..."));
     g_app.redraw = true;
     esp_err_t err = sync_ota(s_cfg.server, s_cfg.token, st->fw_sha256, st->fw_size, must_abort);
     if (err != ESP_OK) {
         if (err == ESP_ERR_INVALID_STATE) s_ota_tried[0] = 0;  // interrupted by a recording: retry later
-        ui_flash_message(err == ESP_ERR_INVALID_STATE ? "Atualização adiada" : "Atualização falhou");
+        ui_flash_message(err == ESP_ERR_INVALID_STATE ? L("Update postponed", "Atualização adiada") : L("Update failed", "Atualização falhou"));
         return;
     }
     ESP_LOGI(TAG, "firmware %s installed, restarting", st->fw_version);
     wifi_down();
-    ui_flash_message("Atualizado. A reiniciar...");
+    ui_flash_message(L("Updated. Restarting...", "Atualizado. A reiniciar..."));
     vTaskDelay(pdMS_TO_TICKS(3000));
     esp_restart();
 }
@@ -214,7 +215,7 @@ static bool upload_one(rec_meta_t *m)
     recq_wav_path(m, path, sizeof(path));
     if (sha256_file(path, sha) != ESP_OK) {
         ESP_LOGE(TAG, "%s: cannot read the audio file", m->id);
-        set_state(SYNC_ERROR, "Erro a ler nota");
+        set_state(SYNC_ERROR, L("Cannot read note", "Erro a ler nota"));
         return false;
     }
     if (m->state != REC_SENT) {
@@ -230,7 +231,7 @@ static bool upload_one(rec_meta_t *m)
         return false;
     }
     if (err != ESP_OK) {
-        set_state(SYNC_ERROR, "Servidor inacessível");
+        set_state(SYNC_ERROR, L("Server unreachable", "Servidor inacessível"));
         return false;
     }
     if ((r.http_status == 200 || r.http_status == 201) && !strcmp(r.sha256, sha)) {
@@ -244,10 +245,10 @@ static bool upload_one(rec_meta_t *m)
     recq_save(m);
     ESP_LOGW(TAG, "%s: HTTP %d, server sha %.12s, local %.12s", m->id, r.http_status, r.sha256, sha);
     switch (r.http_status) {
-    case 401: set_state(SYNC_ERROR, "Token inválido"); break;
-    case 409: set_state(SYNC_ERROR, "Conflito no servidor"); break;
-    case 413: set_state(SYNC_ERROR, "Nota grande demais"); break;
-    default:  set_state(SYNC_ERROR, "Erro no servidor"); break;
+    case 401: set_state(SYNC_ERROR, L("Invalid token", "Token inválido")); break;
+    case 409: set_state(SYNC_ERROR, L("Conflict on server", "Conflito no servidor")); break;
+    case 413: set_state(SYNC_ERROR, L("Note too large", "Nota grande demais")); break;
+    default:  set_state(SYNC_ERROR, L("Server error", "Erro no servidor")); break;
     }
     return false;
 }
@@ -258,7 +259,7 @@ static bool run(bool force)
     s_sent_last = 0;
     s_server_busy = 0;
     if (!netcfg_complete(&s_cfg)) {
-        set_state(SYNC_OFF, force ? "Wi-Fi por configurar" : NULL);
+        set_state(SYNC_OFF, force ? L("Wi-Fi not set up", "Wi-Fi por configurar") : NULL);
         return true;
     }
     if (s_hold) return true;  // setup portal open: it owns the Wi-Fi
@@ -271,9 +272,9 @@ static bool run(bool force)
     set_state(SYNC_CONNECTING, NULL);
     esp_err_t err = wifi_up(s_cfg.ssid, s_cfg.pass, WIFI_TIMEOUT_MS);
     if (err != ESP_OK) {
-        set_state(SYNC_ERROR, err == ESP_ERR_NOT_FOUND          ? "Rede não encontrada"
-                              : err == ESP_ERR_INVALID_RESPONSE ? "Password Wi-Fi errada"
-                                                                : "Sem Wi-Fi");
+        set_state(SYNC_ERROR, err == ESP_ERR_NOT_FOUND          ? L("Network not found", "Rede não encontrada")
+                              : err == ESP_ERR_INVALID_RESPONSE ? L("Wrong Wi-Fi password", "Password Wi-Fi errada")
+                                                                : L("No Wi-Fi", "Sem Wi-Fi"));
         return false;
     }
     set_state(SYNC_ONLINE, NULL);
@@ -282,17 +283,18 @@ static bool run(bool force)
     sync_report_t rep = { .device_id = wifi_device_id(), .firmware = esp_app_get_description()->version,
                           .battery_mv = g_app.vbat_mv, .rssi = wifi_rssi(), .pending = recq_pending_count() };
     if (sync_get_status(s_cfg.server, s_cfg.token, &rep, &st) != ESP_OK || st.http_status == 0) {
-        set_state(SYNC_ERROR, "Servidor inacessível");
+        set_state(SYNC_ERROR, L("Server unreachable", "Servidor inacessível"));
         wifi_down();
         return false;
     }
     if (st.http_status == 401) {
-        set_state(SYNC_ERROR, "Token inválido");
+        set_state(SYNC_ERROR, L("Invalid token", "Token inválido"));
         wifi_down();
         return false;
     }
     sync_clock(st.server_time);
     apply_tz(st.tz);
+    if (st.lang[0]) lang_set(st.lang);  // chosen on the server's settings page
     s_server_busy = st.server_busy;
     sync_confirm_firmware("server reached");
 
@@ -313,7 +315,7 @@ static bool run(bool force)
     if (ok) {
         s_last_ok = time(NULL);
         set_state(SYNC_OFF, NULL);
-        if (sent) ui_flash_message(sent == 1 ? "1 nota enviada" : "Notas enviadas");
+        if (sent) ui_flash_message(sent == 1 ? L("1 note uploaded", "1 nota enviada") : L("Notes uploaded", "Notas enviadas"));
     }
     return ok;
 }

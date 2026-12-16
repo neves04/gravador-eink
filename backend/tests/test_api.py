@@ -39,7 +39,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("WHISPER_HOST", "whisper.invalid")
     fake = FakeTranscriber()
     app = create_app(Settings(), fake, start_worker=False)
-    return TestClient(app), app, fake, tmp_path
+    return TestClient(app, headers={"Accept-Language": "pt-PT"}), app, fake, tmp_path
 
 
 def put(client, rec_id, data, sha=None, **headers):

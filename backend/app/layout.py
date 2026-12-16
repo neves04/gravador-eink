@@ -1,5 +1,7 @@
-"""Page shell shared by the dashboard pages (pt-PT, no JavaScript build)."""
+"""Page shell shared by the dashboard pages (no JavaScript build)."""
 import html
+
+from . import i18n
 
 from fastapi.responses import HTMLResponse
 
@@ -46,19 +48,22 @@ def esc(v) -> str:
 
 
 
-NAV = (("notes", "/", "Notas"), ("tasks", "/tasks", "Tarefas"), ("settings", "/settings", "Definições"))
+NAV = (("notes", "/", "Notes"), ("tasks", "/tasks", "Tasks"), ("settings", "/settings", "Settings"))
 
 
-def page(db, title: str, body: str, on: str = "", nav: bool = True, status: int = 200) -> HTMLResponse:
+def page(db, title: str, body: str, on: str = "", nav: bool = True, status: int = 200,
+         lang: str = i18n.DEFAULT) -> HTMLResponse:
+    _ = i18n.translator(lang)
     links, info = "", ""
     if nav:
         c = db.counts()
         busy = sum(c.get(k, 0) for k in ("queued", "transcribing", "transcribed", "summarizing"))
-        info = (f"{busy} em processamento" if busy else "") + (f" · {c['error']} com erro" if c.get("error") else "")
-        links = "".join(f'<a href="{href}" class="{"on" if on == key else ""}">{label}</a>'
+        info = (_("{n} processing", n=busy) if busy else "") + \
+            (_(" · {n} with errors", n=c["error"]) if c.get("error") else "")
+        links = "".join(f'<a href="{href}" class="{"on" if on == key else ""}">{_(label)}</a>'
                         for key, href, label in NAV)
     return HTMLResponse(
-        f"<!doctype html><html lang=pt-PT><meta charset=utf-8>"
+        f"<!doctype html><html lang={i18n.HTML_LANG.get(lang, lang)}><meta charset=utf-8>"
         f"<meta name=viewport content='width=device-width,initial-scale=1'>"
         f"<title>{esc(title)} · gravador</title><style>{CSS}</style>"
         f"<header><b>🎙 gravador</b>{links}<span class='counts mut'>{info}</span></header>"

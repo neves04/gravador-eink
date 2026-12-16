@@ -6,6 +6,7 @@
 #include <unistd.h>
 
 #include "driver/rtc_io.h"
+#include "lang.h"
 #include "esp_app_desc.h"
 #include "esp_chip_info.h"
 #include "esp_flash.h"
@@ -131,7 +132,7 @@ static void sd_poll_task(void *arg)
         bool had = storage_has_sd();
         if (storage_poll_sd()) {
             if (!had) recq_init();  // recover/count what is already on the card
-            ui_flash_message(storage_has_sd() ? "microSD detetado" : "microSD removido");
+            ui_flash_message(storage_has_sd() ? L("microSD found", "microSD detetado") : L("microSD removed", "microSD removido"));
             g_app.redraw = true;
         }
     }
@@ -150,6 +151,7 @@ void app_main(void)
         nvs_flash_erase();
         nvs_flash_init();
     }
+    lang_init();
     netcfg_t nc;  // time zone received from the server at an earlier sync
     if (netcfg_load(&nc) == ESP_OK && nc.tz[0]) {
         setenv("TZ", nc.tz, 1);
@@ -177,7 +179,7 @@ void app_main(void)
     bool on_usb = power_usb_host_connected();
     if (g_app.vbat_mv > 0 && g_app.vbat_mv < BATT_STOP_MV && !on_usb) {
         ESP_LOGW(TAG, "battery too low (%d mV)", g_app.vbat_mv);
-        go_to_sleep(0, true, "Bateria fraca: carrega");
+        go_to_sleep(0, true, L("Battery low: charge", "Bateria fraca: carrega"));
     }
     // Woken by the timer only to retry uploads: no screen refresh, back to sleep soon.
     // (On a PC's USB there is no battery to save: wake up properly.)
@@ -217,7 +219,7 @@ void app_main(void)
                 } else if (rs == RECORDER_IDLE && g_app.vbat_mv > 0 && g_app.vbat_mv < BATT_START_MV &&
                            !power_usb_host_connected()) {
                     screen = SCREEN_HOME;
-                    ui_flash_message("Bateria fraca");
+                    ui_flash_message(L("Battery low", "Bateria fraca"));
                 } else if (rs == RECORDER_IDLE) {
                     screen = SCREEN_HOME;
                     if (recorder_start() != ESP_OK) ESP_LOGE(TAG, "could not start recording");
@@ -229,9 +231,13 @@ void app_main(void)
                 screen = SCREEN_HOME;
                 if (portal_active()) portal_stop();
                 else portal_start();
-            } else if (e.id == BTN_ID_BOOT && e.kind == BTN_LONG && rs == RECORDER_IDLE && !portal_active()) {
+            } else if (e.id == BTN_ID_BOOT && e.kind == BTN_LONG && rs == RECORDER_IDLE) {
+                // Still held: releasing now syncs, holding on to 5 s opens the setup page.
+                if (!portal_active()) screen = SCREEN_HOME;  // where the message shows
+                ui_flash_message(portal_active() ? L("Hold: exit", "Mantém: sair") : L("Hold: setup", "Mantém: configurar"));
+            } else if (e.id == BTN_ID_BOOT && e.kind == BTN_LONG_UP && rs == RECORDER_IDLE && !portal_active()) {
                 screen = SCREEN_HOME;
-                ui_flash_message(sync_configured() ? "A sincronizar..." : "Wi-Fi por configurar");
+                ui_flash_message(sync_configured() ? L("Syncing...", "A sincronizar...") : L("Wi-Fi not set up", "Wi-Fi por configurar"));
                 sync_kick(true);
             } else if (e.id == BTN_ID_PWR && e.kind == BTN_VERY_LONG && rs == RECORDER_IDLE) {
                 go_to_sleep(recq_pending_count() ? RETRY_WAKE_S : 0, true, NULL);
@@ -244,7 +250,7 @@ void app_main(void)
                 unlink(SYNC_TASKS_FILE);
                 sync_reload_config();
                 ESP_LOGW(TAG, "settings reset by the user");
-                ui_flash_message("Definições apagadas");
+                ui_flash_message(L("Settings erased", "Definições apagadas"));
                 portal_start();
             }
         }
@@ -272,9 +278,9 @@ void app_main(void)
             continue;
         }
         if (low_batt) {
-            ui_flash_message("Bateria fraca");
+            ui_flash_message(L("Battery low", "Bateria fraca"));
             vTaskDelay(pdMS_TO_TICKS(1500));
-            go_to_sleep(0, true, "Bateria fraca: carrega");
+            go_to_sleep(0, true, L("Battery low: charge", "Bateria fraca: carrega"));
         }
         if (shown != RECORDER_IDLE) {  // a recording/playback just ended
             if (shown == RECORDER_RECORDING || shown == RECORDER_FINISHING) sync_kick(false);

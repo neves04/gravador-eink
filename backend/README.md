@@ -60,7 +60,7 @@ All endpoints except `/healthz` need `Authorization: Bearer <token>` (the device
 | `DELETE /api/v1/recordings/{id}` | delete the note, its audio, tasks and Markdown file |
 | `GET /api/v1/tasks?open=true&limit=50` | tasks from the summaries, newest notes first (the device shows them) |
 | `POST /api/v1/tasks/{id}/done?done=true` | tick off (or reopen) a task |
-| `GET /api/v1/status` | counts per state, open tasks, the server time and time zone (POSIX `tz`; the device sets its clock from them) and the published firmware. Optional headers `X-Device-Id`, `X-Firmware`, `X-Battery-Mv`, `X-Rssi`, `X-Pending` are shown on the settings page |
+| `GET /api/v1/status` | counts per state, open tasks, the server time and time zone (POSIX `tz`; the device sets its clock from them) and the published firmware, and `lang` when a recorder language is set. Optional headers `X-Device-Id`, `X-Firmware`, `X-Battery-Mv`, `X-Rssi`, `X-Pending` are shown on the settings page |
 | `GET /api/v1/firmware` | the published firmware image |
 | `GET /healthz` | liveness |
 

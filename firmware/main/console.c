@@ -17,6 +17,7 @@
 #include "storage.h"
 #include "sync.h"
 #include "portal.h"
+#include "lang.h"
 #include "netcfg.h"
 #include "wifi.h"
 
@@ -286,6 +287,16 @@ static int cmd_net(int argc, char **argv)
     return 0;
 }
 
+static int cmd_lang(int argc, char **argv)
+{
+    if (argc > 1 && !lang_set(argv[1]) && strcmp(argv[1], lang_code())) {
+        printf("usage: lang [en|pt]\n");
+        return 1;
+    }
+    printf("language: %s\n", lang_code());
+    return 0;
+}
+
 static int cmd_sleep(int argc, char **argv)
 {
     if (recorder_state() != RECORDER_IDLE) {
@@ -395,6 +406,7 @@ void console_start(void)
         { .command = "token", .help = "Set the device token: token <token>", .func = cmd_token },
         { .command = "net", .help = "Show network settings and sync state", .func = cmd_net },
         { .command = "sync", .help = "Sync now", .func = cmd_sync },
+        { .command = "lang", .help = "Screen and setup page language: lang [en|pt]", .func = cmd_lang },
         { .command = "sleep", .help = "Deep sleep now: sleep [wake_after_s]", .func = cmd_sleep },
         { .command = "portal", .help = "Open/close the setup portal (same as BOOT 5 s)", .func = cmd_portal },
         { .command = "reboot", .help = "Reboot the device", .func = cmd_reboot },

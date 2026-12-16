@@ -66,6 +66,8 @@ static void read_answer(esp_http_client_handle_t c, sync_resp_t *out)
     }
     const cJSON *tz = cJSON_GetObjectItem(j, "tz");
     if (cJSON_IsString(tz)) snprintf(out->tz, sizeof(out->tz), "%s", tz->valuestring);
+    const cJSON *lg = cJSON_GetObjectItem(j, "lang");
+    if (cJSON_IsString(lg)) snprintf(out->lang, sizeof(out->lang), "%s", lg->valuestring);
     const cJSON *fw = cJSON_GetObjectItem(j, "firmware");
     const cJSON *fv = cJSON_GetObjectItem(fw, "version"), *fs = cJSON_GetObjectItem(fw, "sha256"),
                 *fz = cJSON_GetObjectItem(fw, "size");

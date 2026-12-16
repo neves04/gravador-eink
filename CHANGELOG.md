@@ -28,12 +28,18 @@ Phase 7: easy setup, OTA, power management.
 - Power: a recording is closed properly below 3.35 V, none starts below 3.45 V, the
   recorder sleeps after 10 idle minutes on battery and wakes every 30 minutes to retry
   pending uploads quietly.
+- Languages: English and European Portuguese for the dashboard (default: the browser's),
+  the recorder (screen and setup page, switch on the page or from the server) and the
+  summaries and Markdown files (default: the spoken language). English prompts for the
+  model.
 - `firmware/tools/release.sh` builds the full flash image and the OTA image.
 - README: step-by-step install guide.
 
 ### Changed
 - `.env` is optional and `.env.example` lists only overrides.
 - The time zone is no longer fixed to Lisbon on the device.
+- English is the default language of a new recorder; existing ones switch with the
+  setup page, `lang pt` on the console or *Recorder language* on the settings page.
 
 ## [0.6.0] - 2026-12-16
 

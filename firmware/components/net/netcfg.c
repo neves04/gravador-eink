@@ -23,6 +23,7 @@ esp_err_t netcfg_load(netcfg_t *c)
     get_str(h, "server", c->server, sizeof(c->server));
     get_str(h, "token", c->token, sizeof(c->token));
     get_str(h, "tz", c->tz, sizeof(c->tz));
+    get_str(h, "lang", c->lang, sizeof(c->lang));
     nvs_close(h);
     size_t n = strlen(c->server);
     while (n && c->server[n - 1] == '/') c->server[--n] = 0;
@@ -37,6 +38,7 @@ esp_err_t netcfg_set(const char *key, const char *value)
         { "server", sizeof(((netcfg_t *)0)->server) },
         { "token", sizeof(((netcfg_t *)0)->token) },
         { "tz", sizeof(((netcfg_t *)0)->tz) },
+        { "lang", sizeof(((netcfg_t *)0)->lang) },
     };
     size_t max = 0;
     for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {

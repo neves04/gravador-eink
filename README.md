@@ -17,7 +17,8 @@ No cloud, no API keys, no telemetry. Audio never leaves your network.
 > export, dashboard, a setup portal on the device, settings in the browser, OTA updates
 > and power management. See [Status](#status).
 >
-> The device UI is in European Portuguese (pt-PT); code and docs are in English.
+> The recorder and the web pages speak English or European Portuguese, chosen on the
+> settings page (more languages can be added: see [Languages](#languages)).
 
 ```
 ┌──────────────── ESP32-S3 (firmware/) ────────────────┐        ┌────── server (backend/) ────────┐
@@ -80,15 +81,16 @@ docker compose logs gravador | grep setup
 ```
 
 The last command prints a one-time **setup code**. Open `http://<server>:8000/`, enter
-the code and choose the dashboard password. The **settings** page (*Definições*) then
-asks for the rest, each with a *Testar* button:
+the code and choose the dashboard password. The **Settings** page then asks for the
+rest, each service with a *Test connection* button:
 
 1. **Whisper**: host, port, language. The test shows the model the server reports.
 2. **Ollama**: URL; after the test, pick the model from the list. Leave empty to only
    transcribe.
-3. **General**: time zone (also used by the recorder's clock).
+3. **General**: time zone (also used by the recorder's clock) and the
+   [languages](#languages).
 4. **Recorders**: the server address the recorder must use and its **token** (generated
-   for you; *Mostrar* reveals it). Recorders that have synced are listed with battery,
+   for you; *Show the token* reveals it). Recorders that have synced are listed with battery,
    signal, firmware and pending notes.
 5. **Firmware**: upload a new `gravador-*-ota.bin` and recorders install it by themselves.
 6. **Password** of the dashboard.
@@ -118,14 +120,32 @@ To build it yourself, see [Build and flash](#build-and-flash-linux).
    opens by itself; if not, go to `http://192.168.4.1`. Phones may complain that the
    network has no internet: stay connected.
 3. Pick your Wi-Fi (2.4 GHz only), its password, the **server address** and the
-   **token** from step 2.4, and *Guardar e testar*.
+   **token** from step 2.4, and *Save and test*. The page has an English/Português
+   switch at the top, which also changes the recorder's screen.
 4. The recorder tries the Wi-Fi and the server and shows the result on the screen and on
-   the page: *Tudo certo!*, or what is wrong (password, server unreachable, token).
-   *Concluir* closes the setup network.
+   the page: *All set!*, or what is wrong (password, server unreachable, token).
+   *Finish* closes the setup network.
 
 Done: record with **PWR**. Notes appear on the dashboard a little after each recording.
 To change any setting later, BOOT 5 s again; empty password/token fields keep the saved
 ones.
+
+### Languages
+
+English and European Portuguese, set under *Settings → General*:
+
+| Setting | Applies to | Default |
+|---|---|---|
+| Dashboard language | dashboard and settings pages | the browser's language |
+| Recorder language | recorder screen and setup page, sent at each sync | each recorder keeps its own (English on a new one; the setup page has a switch) |
+| Summary language | titles, summaries, tasks and Markdown files written by the model | the spoken language set for Whisper |
+
+The spoken language (*Whisper → Spoken language*) is separate: a recording can be in one
+language and its summary in another. To add a language: a catalog in
+`backend/app/i18n.py` (the test suite lists missing strings), the prompts in
+`backend/app/llm.py` and the Markdown headings in `backend/app/markdown.py`; on the
+recorder, `L(...)` in `firmware/main/lang.h` takes one text per language. Screen fonts
+cover Latin-1 only.
 
 ### Updating
 
@@ -140,10 +160,10 @@ ones.
 
 | Screen or page says | Check |
 |---|---|
-| *Rede não encontrada* | the name of the network; 5 GHz-only networks are not supported |
-| *Password Wi-Fi errada* | the Wi-Fi password (BOOT 5 s to fix it) |
-| *Servidor inacessível* | the server address must be the machine's LAN IP and port, not `localhost`; firewall |
-| *Token inválido* | copy the token again from the settings page (it changed if it was renewed) |
+| *Network not found* | the name of the network; 5 GHz-only networks are not supported |
+| *Wrong Wi-Fi password* | the Wi-Fi password (BOOT 5 s to fix it) |
+| *Server unreachable* | the server address must be the machine's LAN IP and port, not `localhost`; firewall |
+| *Invalid token* | copy the token again from the settings page (it changed if it was renewed) |
 | Notes stay *queued* on the dashboard | Whisper test on the settings page; the note is retried by itself |
 | Lost setup code | `docker compose logs gravador \| grep setup` (a new one appears after a restart) |
 
@@ -210,7 +230,7 @@ download mode. PWR always records, also from the setup page (which then closes).
 
 - Idle for 10 minutes on battery, the recorder sleeps (not while plugged into a PC).
   With notes still to upload, it wakes every 30 minutes, tries quietly and sleeps again.
-- Below about 3.45 V no recording starts (*Bateria fraca*); below 3.35 V a recording in
+- Below about 3.45 V no recording starts (*Battery low*); below 3.35 V a recording in
   progress is closed properly and kept, and the recorder sleeps until it is charged.
 - Firmware updates wait for at least 3.7 V or USB power.
 
@@ -238,7 +258,8 @@ pending, and on **BOOT** long. Wi-Fi is switched on only for the upload. A note 
 deleted from the device only when the server answers with the same SHA-256; until then it
 stays queued and is retried with backoff (15 s up to 15 min). Starting a recording pauses
 any upload in progress. The device takes its clock and time zone from the backend, so it
-needs no internet access. `portal` opens the setup page and `sleep [s]` sleeps (waking
+needs no internet access. `portal` opens the setup page, `lang en|pt` switches the language
+and `sleep [s]` sleeps (waking
 after `s` seconds if given).
 
 To copy the latest recording to your PC (with the monitor closed):

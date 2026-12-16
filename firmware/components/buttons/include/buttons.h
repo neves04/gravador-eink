@@ -9,6 +9,7 @@ typedef enum {
     BTN_SHORT,      // released before BTN_LONG_MS
     BTN_LONG,       // emitted when BTN_LONG_MS is reached (still held)
     BTN_VERY_LONG,  // emitted when BTN_VLONG_MS is reached
+    BTN_LONG_UP,    // released after BTN_LONG but before BTN_VERY_LONG
 } btn_kind_t;
 
 typedef struct {

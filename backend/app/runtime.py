@@ -23,6 +23,7 @@ import zoneinfo
 from importlib import resources
 from pathlib import Path
 
+from . import i18n
 from .db import DB
 
 log = logging.getLogger("config")
@@ -36,6 +37,10 @@ FIELDS = {
     "ollama_model": ("OLLAMA_MODEL", "", str),
     "ollama_num_ctx": ("OLLAMA_NUM_CTX", 16384, int),
     "timezone": ("TIMEZONE", "Europe/Lisbon", str),
+    # Languages (see i18n.py). "" / "auto" mean: derive it (see the properties below).
+    "ui_language": ("UI_LANGUAGE", "auto", str),
+    "device_language": ("DEVICE_LANGUAGE", "", str),
+    "summary_language": ("SUMMARY_LANGUAGE", "", str),
 }
 MIN_TOKEN_LEN = 16
 PBKDF2_ROUNDS = 200_000
@@ -136,6 +141,21 @@ class Runtime:
     def timezone(self) -> str:
         return self.get("timezone")
 
+    def ui_lang(self, accept_language: str | None) -> str:
+        """Dashboard language: the setting, or the browser's preference when "auto"."""
+        return i18n.normalize(self.get("ui_language")) or i18n.from_accept_language(accept_language)
+
+    @property
+    def device_lang(self) -> str:
+        """Language sent to the recorders; "" lets each keep its own."""
+        return i18n.normalize(self.get("device_language"))
+
+    @property
+    def summary_lang(self) -> str:
+        """Language of summaries and Markdown: the setting, else the spoken language."""
+        return (i18n.normalize(self.get("summary_language"))
+                or i18n.normalize(self.get("whisper_language")) or i18n.DEFAULT)
+
     @property
     def timezone_posix(self) -> str:
         """The same zone as a POSIX TZ string, which the device's C library understands."""
@@ -179,7 +199,7 @@ class Runtime:
         if self.password_locked():
             raise PermissionError("DASHBOARD_PASSWORD is set in the environment")
         if len(pw) < 8:
-            raise ValueError("a password precisa de pelo menos 8 caracteres")
+            raise ValueError("The password needs at least 8 characters.")
         self.db.config_set("dashboard_password_hash", _hash_password(pw))
         self.setup_code = None
 
@@ -207,5 +227,6 @@ class Runtime:
                 from .llm import OllamaClient
                 url, model = self.get("ollama_url"), self.get("ollama_model")
                 self._cache["llm"] = OllamaClient(url, model, self.get("ollama_num_ctx"),
-                                                  self.s.ollama_timeout_s) if url and model else None
+                                                  self.s.ollama_timeout_s,
+                                                  self.summary_lang) if url and model else None
             return self._cache["llm"]

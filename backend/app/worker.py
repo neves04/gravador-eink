@@ -19,9 +19,12 @@ from .whisper_client import AudioFormatError
 
 log = logging.getLogger("worker")
 BACKOFF_S = (60, 120, 300, 900, 1800, 3600)  # then hourly
-MAX_INVALID_ANSWERS = 3
-WEEKDAYS = ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
-            "sábado", "domingo")  # summarising stops (status error) after this many bad answers
+MAX_INVALID_ANSWERS = 3  # summarising stops (status error) after this many bad answers
+WEEKDAYS = {  # not %A: the container has no locales
+    "pt": ("segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira",
+           "sábado", "domingo"),
+    "en": ("Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"),
+}
 
 
 class Transcriber(Protocol):
@@ -36,12 +39,17 @@ def backoff(attempts: int) -> int:
     return BACKOFF_S[min(attempts, len(BACKOFF_S)) - 1] if attempts > 0 else 0
 
 
-def note_context(rec: dict, tz: str) -> str:
+def note_context(rec: dict, tz: str, lang: str = "pt") -> str:
+    """When and how long, so the model can resolve "tomorrow" or "on Friday"."""
     when = markdown.local_time(rec, tz)
     dur = round(rec.get("duration_s") or 0)
-    day = WEEKDAYS[when.weekday()]  # not %A: the container has no pt_PT locale
-    return (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
-            if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+    if lang == "pt":
+        day = WEEKDAYS["pt"][when.weekday()]
+        return (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
+                if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+    day = WEEKDAYS["en"][when.weekday()]
+    return (f"Recorded on {day}, {when:%Y-%m-%d at %H:%M} ({dur // 60} min {dur % 60} s)."
+            if rec.get("recorded_at") else f"Recording of {dur // 60} min {dur % 60} s.")
 
 
 class Worker:
@@ -75,7 +83,7 @@ class Worker:
             return
         try:
             done = {t["text"] for t in self.db.tasks(open_only=False, rec_id=rec_id) if t["done"]}
-            rel = markdown.write(self.s.notes_dir, rec, self.rt.timezone, done)
+            rel = markdown.write(self.s.notes_dir, rec, self.rt.timezone, done, self.rt.summary_lang)
             if rel != rec.get("md_path"):
                 self.db.update(rec_id, md_path=rel)
         except Exception as e:  # noqa: BLE001
@@ -131,7 +139,8 @@ class Worker:
         log.info("summarising %s (%d characters, attempt %d)", rec["id"],
                  len(rec["transcript"] or ""), rec["attempts"])
         try:
-            note = llm.summarize(rec["transcript"] or "", note_context(rec, self.rt.timezone))
+            note = llm.summarize(rec["transcript"] or "",
+                                 note_context(rec, self.rt.timezone, getattr(llm, "lang", "pt")))
         except InvalidAnswer as e:
             if rec["attempts"] >= MAX_INVALID_ANSWERS:
                 log.error("giving up summarising %s: %s", rec["id"], e)

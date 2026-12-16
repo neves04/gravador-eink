@@ -13,6 +13,7 @@ typedef struct {
     int64_t server_time; // UTC epoch from GET /api/v1/status, 0 if unknown
     int server_busy;     // notes the server is still transcribing or summarising
     char tz[64];         // POSIX TZ string of the server's time zone, "" if unknown
+    char lang[4];        // language the server wants on the recorders, "" to keep ours
     char fw_version[32]; // firmware published for OTA, "" if none
     char fw_sha256[65];
     int fw_size;

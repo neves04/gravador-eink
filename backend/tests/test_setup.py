@@ -28,7 +28,7 @@ def fresh(tmp_path, monkeypatch):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     app = create_app(Settings(), start_worker=False)
-    return TestClient(app), app
+    return TestClient(app, headers={"Accept-Language": "pt-PT"}), app
 
 
 def setup(client, app, pw="uma-password-boa"):
@@ -100,8 +100,8 @@ def test_settings_save_and_test_services(fresh, monkeypatch):
     client, app = fresh
     login = setup(client, app)
     calls = []
-    monkeypatch.setattr(checks, "whisper", lambda h, p, l: calls.append((h, p, l)) or (True, "Ligado. Modelo: turbo.", {}))
-    monkeypatch.setattr(checks, "ollama", lambda u, m, c: (True, "Ligado.", {"models": ["a:1", "b:2"]}))
+    monkeypatch.setattr(checks, "whisper", lambda h, p, l, *a: calls.append((h, p, l)) or (True, "Ligado. Modelo: turbo.", {}))
+    monkeypatch.setattr(checks, "ollama", lambda u, m, c, *a: (True, "Ligado.", {"models": ["a:1", "b:2"]}))
     r = client.post("/settings/whisper", auth=login, headers=SAME,
                     data={"action": "test", "whisper_host": "10.0.0.5", "whisper_port": "10300",
                           "whisper_language": "pt"})
@@ -138,7 +138,7 @@ def test_environment_wins_and_locks(tmp_path, monkeypatch):
     monkeypatch.setenv("WHISPER_HOST", "from-env")
     monkeypatch.setenv("DASHBOARD_PASSWORD", "env-password")
     app = create_app(Settings(), start_worker=False)
-    client, rt = TestClient(app), app.state.runtime
+    client, rt = TestClient(app, headers={"Accept-Language": "pt-PT"}), app.state.runtime
     assert rt.setup_code is None and rt.locked("whisper_host")
     assert rt.update({"whisper_host": "other"}) == [] and rt.get("whisper_host") == "from-env"
     page = client.get("/settings", auth=("x", "env-password")).text
@@ -237,3 +237,27 @@ def test_real_firmware_image_if_built():
     if not p.exists():
         pytest.skip("firmware not built")
     assert firmware.parse(p.read_bytes())["project"] == "gravador"
+
+
+def test_languages(fresh):
+    client, app = fresh
+    rt = app.state.runtime
+    rt.set_password("12345678")
+    en = TestClient(app, headers={"Accept-Language": "en-GB,en;q=0.9"})
+    auth = ("x", "12345678")
+    assert "Settings" in en.get("/settings", auth=auth).text
+    assert "Definições" in client.get("/settings", auth=auth).text  # pt-PT browser
+    assert "lang=pt-PT" in client.get("/", auth=auth).text
+    # fixed language for everyone, from the settings page
+    r = client.post("/settings/general", auth=auth, headers={"Origin": "http://testserver"},
+                    data={"ui_language": "en", "device_language": "pt", "summary_language": "en"})
+    assert "Saved." in r.text and "lang=en" in r.text
+    assert (rt.device_lang, rt.summary_lang) == ("pt", "en")
+    assert client.get("/api/v1/status", headers=bearer(app)).json()["lang"] == "pt"
+    r = client.post("/settings/general", auth=auth, headers={"Origin": "http://testserver"},
+                    data={"ui_language": "xx"})
+    assert "Unknown language." in r.text and rt.get("ui_language") == "en"
+    # defaults: summaries follow the spoken language; recorders keep their own
+    rt.update({"summary_language": "", "device_language": "", "whisper_language": "pt"})
+    assert rt.summary_lang == "pt" and rt.device_lang == ""
+    assert "lang" not in client.get("/api/v1/status", headers=bearer(app)).json()

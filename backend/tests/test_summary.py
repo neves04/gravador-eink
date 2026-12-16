@@ -68,7 +68,7 @@ def env(tmp_path, monkeypatch):
     monkeypatch.setenv("WHISPER_HOST", "whisper.invalid")
     fs = FakeSummarizer()
     app = create_app(Settings(), FakeTranscriber(), start_worker=False, summarizer=fs)
-    return TestClient(app), app, fs, tmp_path
+    return TestClient(app, headers={"Accept-Language": "pt-PT"}), app, fs, tmp_path
 
 
 def upload(client, rec_id, seconds=0.5, recorded_at="1797355769"):
@@ -150,7 +150,7 @@ def test_without_ollama_notes_stop_at_transcribed(tmp_path, monkeypatch):
     monkeypatch.setenv("WHISPER_HOST", "whisper.invalid")
     monkeypatch.delenv("OLLAMA_URL", raising=False)
     app = create_app(Settings(), FakeTranscriber(), start_worker=False)
-    client = TestClient(app)
+    client = TestClient(app, headers={"Accept-Language": "pt-PT"})
     upload(client, "n1")
     process(app)
     assert app.state.db.get("n1")["status"] == "transcribed"
