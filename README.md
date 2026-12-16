@@ -154,7 +154,7 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 | 3. Persistent recording (microSD/flash), queue, UI | ✅ tested on hardware |
 | 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | ✅ deployed and tested on the server |
 | 5. Device ↔ server sync | ✅ tested on hardware |
-| 6. Ollama enrichment, Markdown export, full dashboard | 🚧 implemented and tested against the real servers; deployment pending |
+| 6. Ollama enrichment, Markdown export, full dashboard | ✅ deployed and tested |
 | 7. Power management, Wi-Fi setup portal, OTA | OTA partitions already in place |
 
 Partitions (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2.5 MB each, `storage` FAT 2.9 MB.
