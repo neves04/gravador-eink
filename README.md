@@ -1,6 +1,7 @@
 # gravador-eink
 
-A pocket voice-note recorder with an e-ink screen and **100% local AI**.
+A pocket voice-note recorder with an e-ink screen. The AI that transcribes and summarises
+your notes runs on your own network.
 
 <p align="center">
   <img src="docs/images/device.jpg" alt="The recorder: a small white case with a 1.54-inch e-ink screen showing the time and &quot;All uploaded&quot;" height="360">
@@ -17,11 +18,12 @@ meetings and calls (long recordings are summarised in parts). Both run on your o
 network; the backend only connects to them. The device screen shows
 status, the latest note and pending tasks.
 
-No cloud, no API keys, no telemetry. Audio never leaves your network.
+Nothing goes to the cloud: there are no API keys and no telemetry, and the audio stays on
+your network.
 
-> **Status:** version 0.7: recording, upload, transcription, summaries, Markdown
-> export, dashboard, a setup portal on the device, settings in the browser, OTA updates
-> and power management. See [Status](#status).
+> Version 0.7 covers recording, upload, transcription, summaries, Markdown export, the
+> dashboard, a setup portal on the device, settings in the browser, OTA updates and power
+> management. See [Status](#status).
 >
 > The recorder and the web pages speak English or European Portuguese, chosen on the
 > settings page (more languages can be added: see [Languages](#languages)).
@@ -37,8 +39,8 @@ No cloud, no API keys, no telemetry. Audio never leaves your network.
 \* External services on the LAN: a Wyoming Whisper server (e.g. `wyoming-faster-whisper`)
 and an Ollama server. The backend container has no models and needs no GPU.
 
-**Record first, sync later.** Recording never depends on Wi-Fi, the server or the LLM.
-A note is only deleted from the device after the server confirms it received it intact.
+Recording never depends on Wi-Fi, the server or the LLM: the device records first and
+syncs later, and deletes a note only after the server confirms it received it intact.
 
 <details>
 <summary>What a recorded meeting looks like on the dashboard</summary>
@@ -62,20 +64,20 @@ published docs are listed in [docs/hardware.md](docs/hardware.md).
 
 ## Install
 
-You need three things on your network: the **recorder**, the **backend** (any machine
-with Docker) and the **AI services** it talks to (a Wyoming Whisper server and,
-optionally, Ollama; these want a GPU). Nothing is configured in files: the backend has
-a settings page and the recorder has its own setup page on your phone.
+On your network you need the recorder, the backend (any machine with Docker) and the
+AI services the backend talks to: a Wyoming Whisper server and, optionally, Ollama, both
+best on a GPU. You configure everything in the browser, not in files: the backend has a
+settings page, and the recorder opens its own setup page on your phone.
 
 ### 1. Whisper and Ollama
 
 Skip what you already run (e.g. Home Assistant's Whisper add-on speaks Wyoming).
 
-- **Whisper**: any server speaking the Wyoming protocol, e.g.
+- Whisper: any server speaking the Wyoming protocol, e.g.
   [`wyoming-faster-whisper`](https://github.com/rhasspy/wyoming-faster-whisper) (follow its
   README; default port 10300). With a GPU, a large model such as `turbo` transcribes
   Portuguese well; on CPU, pick a smaller one.
-- **Ollama** (optional, for titles, summaries and tasks): [install it](https://ollama.com/download)
+- Ollama (optional, for titles, summaries and tasks): [install it](https://ollama.com/download)
   and pull a model that handles your language well, e.g. `ollama pull qwen3:8b`. On a
   shared GPU, set the model's context once and keep it (the settings page warns if the
   loaded model uses another one).
@@ -94,20 +96,20 @@ docker compose up -d --build            # serves on port 8000 (PORT=... to chang
 docker compose logs gravador | grep setup
 ```
 
-The last command prints a one-time **setup code**. Open `http://<server>:8000/`, enter
-the code and choose the dashboard password. The **Settings** page then asks for the
-rest, each service with a *Test connection* button:
+The last command prints a one-time setup code. Open `http://<server>:8000/`, enter the
+code and choose the dashboard password. The *Settings* page then asks for the rest, with a
+*Test connection* button for each service:
 
-1. **Whisper**: host, port, language. The test shows the model the server reports.
-2. **Ollama**: URL; after the test, pick the model from the list. Leave empty to only
-   transcribe.
-3. **General**: time zone (also used by the recorder's clock) and the
+1. Whisper: host, port and spoken language. The test shows the model the server reports.
+2. Ollama: the URL; after the test, pick the model from the list. Leave the URL empty to
+   only transcribe.
+3. General: the time zone (the recorder's clock uses it too) and the
    [languages](#languages).
-4. **Recorders**: the server address the recorder must use and its **token** (generated
-   for you; *Show the token* reveals it). Recorders that have synced are listed with battery,
-   signal, firmware and pending notes.
-5. **Firmware**: upload a new `gravador-*-ota.bin` and recorders install it by themselves.
-6. **Password** of the dashboard.
+4. Recorders: the server address the recorder must use and its token, which the backend
+   generated for you (*Show the token* reveals it). Recorders that have synced are listed
+   with their battery, signal, firmware and pending notes.
+5. Firmware: upload a new `gravador-*-ota.bin` and the recorders install it by themselves.
+6. The dashboard password.
 
 <details>
 <summary>The settings page</summary>
@@ -139,8 +141,8 @@ To build it yourself, see [Build and flash](#build-and-flash-linux).
 2. Scan the QR code with the phone camera (or join that network by hand). The setup page
    opens by itself; if not, go to `http://192.168.4.1`. Phones may complain that the
    network has no internet: stay connected.
-3. Pick your Wi-Fi (2.4 GHz only), its password, the **server address** and the
-   **token** from step 2.4, and *Save and test*. The page has an English/Português
+3. Pick your Wi-Fi (2.4 GHz only), enter its password, the server address and the token
+   from step 2.4, and press *Save and test*. The page has an English/Português
    switch at the top, which also changes the recorder's screen.
 4. The recorder tries the Wi-Fi and the server and shows the result on the screen and on
    the page: *All set!*, or what is wrong (password, server unreachable, token).
@@ -169,9 +171,9 @@ cover Latin-1 only.
 
 ### Updating
 
-- **Backend**: `git pull`, then `docker compose up -d --build` in `backend/`. Data and
+- Backend: `git pull`, then `docker compose up -d --build` in `backend/`. Data and
   settings are kept.
-- **Recorders**: upload `gravador-<version>-ota.bin` on the settings page. Each recorder
+- Recorders: upload `gravador-<version>-ota.bin` on the settings page. Each recorder
   installs it at its next sync when idle, with nothing left to upload and enough battery.
   If the new firmware fails to start or to reach the server, it goes back to the previous
   one by itself.
@@ -229,7 +231,7 @@ tools/release.sh                                # dist/: full image (0x0) + OTA 
 - The board shows up as `/dev/ttyACM0` (native USB). Your user needs access to it
   (`uucp` group on Arch, usually `dialout` elsewhere); otherwise the scripts fall back to Docker.
 - If flashing fails: hold **BOOT**, plug in USB, release BOOT and try again.
-- Only **one** program can use the port at a time; the scripts warn if a monitor is already open.
+- Only one program can use the port at a time; the scripts warn if a monitor is already open.
 - Native ESP-IDF (optional, faster):
   `git clone -b v5.5.1 --recursive https://github.com/espressif/esp-idf ~/esp/esp-idf`,
   `~/esp/esp-idf/install.sh esp32s3`, then `. ~/esp/esp-idf/export.sh` in each terminal.
@@ -254,8 +256,9 @@ download mode. PWR always records, also from the setup page (which then closes).
 
 ### Battery
 
-- Idle for 10 minutes on battery, the recorder sleeps (not while plugged into a PC).
-  With notes still to upload, it wakes every 30 minutes, tries quietly and sleeps again.
+- After 10 idle minutes on battery the recorder goes to sleep (not while plugged into a
+  PC). If notes are still waiting to upload, it wakes every 30 minutes, tries without
+  touching the screen and sleeps again.
 - Below about 3.45 V no recording starts (*Battery low*); below 3.35 V a recording in
   progress is closed properly and kept, and the recorder sleeps until it is charged.
 - Firmware updates wait for at least 3.7 V or USB power.
@@ -284,9 +287,9 @@ pending, and on **BOOT** long. Wi-Fi is switched on only for the upload. A note 
 deleted from the device only when the server answers with the same SHA-256; until then it
 stays queued and is retried with backoff (15 s up to 15 min). Starting a recording pauses
 any upload in progress. The device takes its clock and time zone from the backend, so it
-needs no internet access. `portal` opens the setup page, `lang en|pt` switches the language
-and `sleep [s]` sleeps (waking
-after `s` seconds if given).
+needs no internet access. On the console, `portal` opens the setup page, `lang en|pt`
+switches the language and `sleep [s]` puts the recorder to sleep (waking after `s` seconds
+if given).
 
 To copy the latest recording to your PC (with the monitor closed):
 
@@ -296,7 +299,7 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 
 ## How recordings are stored
 
-- **16 kHz, 16-bit, mono WAV**, written as a stream. A 10 s PSRAM ring buffer decouples
+- Audio is 16 kHz, 16-bit, mono WAV, written as a stream. A 10 s PSRAM ring buffer decouples
   the microphone from the card/flash, and the I2S DMA covers ~0.5 s of stalls.
 - Target: `/sdcard/rec` when a microSD is present (checked at boot and every 20 s),
   otherwise `/flash/rec` on the internal FAT partition.
@@ -310,13 +313,13 @@ tools/wav_dump.py -p /dev/ttyACM0     # writes memo-YYYYMMDD-HHMMSS.wav and prin
 
 | Phase | Status |
 |---|---|
-| 1. Bring-up (display, RTC, sensor, buttons, battery, sleep) | ✅ tested on hardware |
-| 2. ES8311 audio (record, play, WAV export) | ✅ tested on hardware |
-| 3. Persistent recording (microSD/flash), queue, UI | ✅ tested on hardware |
-| 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | ✅ deployed and tested on the server |
-| 5. Device ↔ server sync | ✅ tested on hardware |
-| 6. Ollama enrichment, Markdown export, full dashboard | ✅ deployed and tested |
-| 7. Setup portal, settings page, OTA, power management, install guide | ✅ tested on hardware |
+| 1. Bring-up (display, RTC, sensor, buttons, battery, sleep) | tested on hardware |
+| 2. ES8311 audio (record, play, WAV export) | tested on hardware |
+| 3. Persistent recording (microSD/flash), queue, UI | tested on hardware |
+| 4. Minimal backend (FastAPI, Wyoming Whisper client, device simulator) | deployed and tested on the server |
+| 5. Device ↔ server sync | tested on hardware |
+| 6. Ollama enrichment, Markdown export, full dashboard | deployed and tested |
+| 7. Setup portal, settings page, OTA, power management, install guide | tested on hardware |
 
 Partitions (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2.5 MB each, `storage` FAT 2.9 MB.
 
@@ -328,7 +331,7 @@ Partitions (8 MB): `nvs` 24 KB, `otadata`, `ota_0`/`ota_1` 2.5 MB each, `storage
   your own network instead. Nothing from the video (code, design or assets) was used.
 - Code: [MIT](LICENSE).
 - Pinout and boot order checked against Waveshare's official examples. Those examples
-  have no explicit license, so **no code was copied**: the drivers were written from the
+  have no explicit license, so no code was copied from them: the drivers were written from the
   SSD1681, PCF85063A and SHTC3 datasheets.
 - [`esp_codec_dev`](https://components.espressif.com/components/espressif/esp_codec_dev)
   (Espressif, Apache-2.0), fetched by the IDF component manager.
