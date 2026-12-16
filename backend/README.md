@@ -48,7 +48,7 @@ cannot fix (e.g. an unsupported audio format).
 
 ## API
 
-All endpoints except `/healthz` need `Authorization: Bearer <DEVICE_TOKEN>`.
+All endpoints except `/healthz` need `Authorization: Bearer <token>` (the device token from the settings page).
 
 | Method and path | Purpose |
 |---|---|
@@ -60,15 +60,16 @@ All endpoints except `/healthz` need `Authorization: Bearer <DEVICE_TOKEN>`.
 | `DELETE /api/v1/recordings/{id}` | delete the note, its audio, tasks and Markdown file |
 | `GET /api/v1/tasks?open=true&limit=50` | tasks from the summaries, newest notes first (the device shows them) |
 | `POST /api/v1/tasks/{id}/done?done=true` | tick off (or reopen) a task |
-| `GET /api/v1/status` | counts per state, open tasks and the server time (the device sets its clock from it) |
+| `GET /api/v1/status` | counts per state, open tasks, the server time and time zone (POSIX `tz`; the device sets its clock from them) and the published firmware. Optional headers `X-Device-Id`, `X-Firmware`, `X-Battery-Mv`, `X-Rssi`, `X-Pending` are shown on the settings page |
+| `GET /api/v1/firmware` | the published firmware image |
 | `GET /healthz` | liveness |
 
 ### Dashboard
 
-`http://<host>:<port>/`, HTTP Basic auth with any user name and `DASHBOARD_PASSWORD`
-(falls back to `DEVICE_TOKEN` if unset). Search across titles, summaries and
-transcripts, filter by kind or tag, read a note with its audio, tick off tasks, redo
-the transcript or the summary, download the Markdown, delete. Actions are POST forms
+`http://<host>:<port>/`, HTTP Basic auth with any user name and the password chosen on
+the first-run page. Search across titles, summaries and transcripts, filter by kind or
+tag, read a note with its audio, tick off tasks, redo the transcript or the summary,
+download the Markdown, delete. *Definições* holds the settings. Actions are POST forms
 accepted only from the dashboard itself (Origin/Referer check). Serve it on the LAN
 only; it has no HTTPS of its own.
 
@@ -76,20 +77,35 @@ only; it has no HTTPS of its own.
 
 ```bash
 cd backend
-cp .env.example .env        # then edit: token, Whisper and Ollama addresses
-openssl rand -hex 32        # use the output as DEVICE_TOKEN
-docker compose up -d --build
-curl http://<host>:8000/healthz
+docker compose up -d --build                 # port 8000; PORT=30800 docker compose ... to change
+docker compose logs gravador | grep setup     # one-time setup code
 ```
 
+Open `http://<host>:8000/`, enter the setup code and choose the dashboard password
+(after 10 wrong codes a new one is printed). Then set Whisper, Ollama, time zone and the
+firmware on the settings page (`/settings`); the device token is generated on first
+start and shown there. Settings live in the database (table `config`).
+
+Optionally, an `.env` next to `docker-compose.yml` (see `.env.example`) fixes any value;
+those win over the settings page, which shows them locked. A `.env` from earlier
+versions keeps working: `DEVICE_TOKEN` and `DASHBOARD_PASSWORD` are honoured, and without
+`DASHBOARD_PASSWORD` the dashboard still accepts `DEVICE_TOKEN` as its password.
+
 Data (SQLite database, WAV files and the Markdown notes in `notes/`) lives in `./data`;
-back up that folder. Use the
-LAN address of the Whisper/Ollama servers in `.env`: inside the container, `localhost`
-is the container itself.
+back up that folder.
 
 On **TrueNAS SCALE**: put this folder on a dataset and run `docker compose` from a host
 shell, or create a *Custom App* from `docker-compose.yml` with `./data` mapped to a host
-path on the dataset and the variables from `.env.example`.
+path on the dataset.
+
+### Firmware updates (OTA)
+
+Upload `gravador-<version>-ota.bin` (from a release or `firmware/tools/release.sh`) on the
+settings page. The file is checked (ESP32 app image of the `gravador` project) and kept
+in `data/firmware/`. `GET /api/v1/status` announces its version, size and SHA-256 and
+`GET /api/v1/firmware` serves it; each recorder installs it when idle, with nothing to
+upload and enough battery, checks the SHA-256 and rolls back by itself if the new
+firmware does not reach the server. Removing the file stops the rollout.
 
 ## Test without the device
 
@@ -97,7 +113,7 @@ path on the dataset and the variables from `.env.example`.
 with backoff) and can wait for the transcript. Standard library only.
 
 ```bash
-export DEVICE_TOKEN=...            # same as in .env
+export DEVICE_TOKEN=...            # the token from the settings page
 tools/simulate_device.py --server http://<host>:8000 --wav note.wav --wait
 tools/simulate_device.py --seconds 5 --drop-at 30000   # connection drops mid-upload, then retries
 tools/simulate_device.py --seconds 2 --bad-checksum    # must be refused with 422

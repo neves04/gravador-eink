@@ -76,7 +76,7 @@ def create_app(settings: Settings | None = None, transcriber: Transcriber | None
         if start_worker:
             worker.stop()
 
-    app = FastAPI(title="gravador-eink backend", version="0.6.0", lifespan=lifespan)
+    app = FastAPI(title="gravador-eink backend", version="0.7.0", lifespan=lifespan)
     app.state.db, app.state.worker, app.state.settings, app.state.runtime = db, worker, s, rt
     app.include_router(make_settings_router(db, s, rt, worker))
     app.include_router(make_router(db, s, rt, worker, ops))

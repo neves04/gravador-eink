@@ -120,6 +120,9 @@ static void draw_home(void)
         int n = sync_uploading();
         snprintf(buf, sizeof(buf), n == 1 ? "A enviar 1 nota..." : "A enviar %d notas...", n);
         gfx_text_aligned(154, &font_small, buf, GFX_CENTER, GFX_BLACK);
+    } else if (!sync_configured()) {
+        s_msg[0] = 0;  // first use: say how to connect it
+        gfx_text_aligned(154, &font_small, "BOOT 5s: ligar ao Wi-Fi", GFX_CENTER, GFX_BLACK);
     } else if (sync_state() == SYNC_ERROR && pend > 0 && sync_last_error()) {
         s_msg[0] = 0;
         snprintf(buf, sizeof(buf), "Por enviar: %s", sync_last_error());

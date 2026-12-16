@@ -6,6 +6,35 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-16
+
+Phase 7: easy setup, OTA, power management.
+
+### Added
+- Backend first-run page (one-time code from the log) and settings page: Whisper, Ollama
+  (model list from the server), time zone, device token, recorders seen, firmware
+  upload, dashboard password. Connection tests for Whisper and Ollama. No `.env` needed;
+  values in `.env` still win and show as locked.
+- Device token generated on first start; it can be renewed from the settings page.
+- Recorder setup page: BOOT 5 s opens its own Wi-Fi network with a QR code on screen and
+  a captive page to pick the Wi-Fi and enter server and token, then tests both and shows
+  the result.
+- PWR+BOOT 10 s forgets the network settings (never the recordings) and opens the setup.
+- Each sync reports battery, signal, firmware and pending notes to the server, and takes
+  the server's time zone.
+- OTA updates from the settings page: SHA-256 checked, only when idle with nothing to
+  upload and enough battery, automatic rollback if the new firmware does not reach the
+  server (or crashes) within 30 minutes.
+- Power: a recording is closed properly below 3.35 V, none starts below 3.45 V, the
+  recorder sleeps after 10 idle minutes on battery and wakes every 30 minutes to retry
+  pending uploads quietly.
+- `firmware/tools/release.sh` builds the full flash image and the OTA image.
+- README: step-by-step install guide.
+
+### Changed
+- `.env` is optional and `.env.example` lists only overrides.
+- The time zone is no longer fixed to Lisbon on the device.
+
 ## [0.6.0] - 2026-12-16
 
 Phase 6: summaries, Markdown export, dashboard.
@@ -87,7 +116,8 @@ Phases 1–3: firmware bring-up, audio and persistent recording.
 - I2C bus disturbed and RTC oscillator-stop flag set after a chip reset: the codec
   power rail is now kept on and latched (see `docs/hardware.md`).
 
-[Unreleased]: ../../compare/v0.6.0...HEAD
+[Unreleased]: ../../compare/v0.7.0...HEAD
+[0.7.0]: ../../compare/v0.6.0...v0.7.0
 [0.6.0]: ../../compare/v0.5.0...v0.6.0
 [0.5.0]: ../../compare/v0.4.0...v0.5.0
 [0.4.0]: ../../compare/v0.3.0...v0.4.0
