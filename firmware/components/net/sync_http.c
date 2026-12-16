@@ -57,6 +57,12 @@ static void read_answer(esp_http_client_handle_t c, sync_resp_t *out)
     if (cJSON_IsString(sha) && strlen(sha->valuestring) == 64) {
         snprintf(out->sha256, sizeof(out->sha256), "%s", sha->valuestring);
     }
+    const cJSON *counts = cJSON_GetObjectItem(j, "counts");
+    static const char *busy[] = { "queued", "transcribing", "transcribed", "summarizing" };
+    for (int i = 0; i < 4; i++) {
+        const cJSON *n = cJSON_GetObjectItem(counts, busy[i]);
+        if (cJSON_IsNumber(n)) out->server_busy += n->valueint;
+    }
     const cJSON *t = cJSON_GetObjectItem(j, "time");
     if (cJSON_IsNumber(t)) out->server_time = (int64_t)t->valuedouble;
     cJSON_Delete(j);

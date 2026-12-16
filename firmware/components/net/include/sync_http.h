@@ -11,6 +11,7 @@ typedef struct {
     int http_status;     // 0 if no HTTP response was received
     char sha256[65];     // checksum the server computed (from the JSON answer)
     int64_t server_time; // UTC epoch from GET /api/v1/status, 0 if unknown
+    int server_busy;     // notes the server is still transcribing or summarising
 } sync_resp_t;
 
 // GET /api/v1/status: checks the token and returns the server's clock.
