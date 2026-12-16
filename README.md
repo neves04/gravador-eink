@@ -96,8 +96,8 @@ rest, each service with a *Test connection* button:
 6. **Password** of the dashboard.
 
 Data (database, audio, Markdown notes) lives in `backend/data/`: back up that folder.
-Anything can also be fixed in an optional `.env` (see `backend/.env.example`); those
-values win and show as locked. More in [backend/README.md](backend/README.md).
+An optional `.env` (see `backend/.env.example`) can give the initial values; anything
+saved on the settings page takes their place. More in [backend/README.md](backend/README.md).
 
 ### 3. Firmware
 

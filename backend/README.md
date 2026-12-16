@@ -86,8 +86,10 @@ Open `http://<host>:8000/`, enter the setup code and choose the dashboard passwo
 firmware on the settings page (`/settings`); the device token is generated on first
 start and shown there. Settings live in the database (table `config`).
 
-Optionally, an `.env` next to `docker-compose.yml` (see `.env.example`) fixes any value;
-those win over the settings page, which shows them locked. A `.env` from earlier
+Optionally, an `.env` next to `docker-compose.yml` (see `.env.example`) gives initial
+values for the services, time zone and languages; once a value is saved on the
+settings page, the saved one is used (an empty saved value too, e.g. no Ollama URL).
+`DEVICE_TOKEN` and `DASHBOARD_PASSWORD` set there stay fixed. A `.env` from earlier
 versions keeps working: `DEVICE_TOKEN` and `DASHBOARD_PASSWORD` are honoured, and without
 `DASHBOARD_PASSWORD` the dashboard still accepts `DEVICE_TOKEN` as its password.
 

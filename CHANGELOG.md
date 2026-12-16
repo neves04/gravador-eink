@@ -14,7 +14,7 @@ Phase 7: easy setup, OTA, power management.
 - Backend first-run page (one-time code from the log) and settings page: Whisper, Ollama
   (model list from the server), time zone, device token, recorders seen, firmware
   upload, dashboard password. Connection tests for Whisper and Ollama. No `.env` needed;
-  values in `.env` still win and show as locked.
+  values in an existing `.env` become initial values that the settings page can change.
 - Device token generated on first start; it can be renewed from the settings page.
 - Recorder setup page: BOOT 5 s opens its own Wi-Fi network with a QR code on screen and
   a captive page to pick the Wi-Fi and enter server and token, then tests both and shows

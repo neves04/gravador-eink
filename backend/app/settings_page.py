@@ -4,7 +4,8 @@
            the server prints in its log, so nobody else on the network can claim it.
 /settings  external services (Whisper, Ollama) with connection tests, time zone,
            recorders (token, how to connect, last report), firmware for OTA updates,
-           dashboard password. Values set in the environment are shown locked.
+           dashboard password. Values from the environment are only initial values;
+           the device token and dashboard password set there stay fixed.
 """
 import hmac
 import logging
@@ -86,23 +87,21 @@ def make_settings_router(db, s, rt, worker) -> APIRouter:
         _ = auth.tr(request)
         res, form = res or {}, form or {}
 
+        def env_note(key: str) -> str:
+            return (f"<p class=hint>{_('Initial value from .env ({var}); what you save here takes its place.', var=FIELDS[key][0])}</p>"
+                    if rt.from_env(key) else "")
+
         def field(key: str, label: str, hint: str = "", typ: str = "text", value=None, extra: str = "") -> str:
-            locked = rt.locked(key)
-            v = rt.get(key) if value is None or locked else value
-            note = (f"<p class=hint>{_('Set in the environment ({var} in .env): change it there.', var=FIELDS[key][0])}</p>"
-                    if locked else "")
-            return (f"<label>{label}<input type={typ} name={key} value='{esc(v)}' "
-                    f"{'disabled' if locked else ''} {extra}></label>"
-                    + (f"<p class=hint>{hint}</p>" if hint and not locked else "") + note)
+            v = rt.get(key) if value is None else value
+            return (f"<label>{label}<input type={typ} name={key} value='{esc(v)}' {extra}></label>"
+                    + (f"<p class=hint>{hint}</p>" if hint else "") + env_note(key))
 
         def choice(key: str, label: str, options: list[tuple[str, str]], hint: str = "") -> str:
-            if rt.locked(key):
-                return field(key, label)
             now = form.get(key, rt.get(key))
             opts = "".join(f"<option value='{esc(v)}' {'selected' if v == now else ''}>{esc(t)}</option>"
                            for v, t in options)
             return (f"<label>{label}<select class=wide name={key}>{opts}</select></label>"
-                    + (f"<p class=hint>{hint}</p>" if hint else ""))
+                    + (f"<p class=hint>{hint}</p>" if hint else "") + env_note(key))
 
         def result(r) -> str:
             if not r:
@@ -124,7 +123,7 @@ def make_settings_router(db, s, rt, worker) -> APIRouter:
                    f"<button name=action value=save class=primary>{_('Save')}</button></div>")
         server_url = f"{request.url.scheme}://{request.headers.get('host', 'server:8000')}"
         b = [f"<h1>{_('Settings')}</h1>",
-             f"<p class=mut>{_('Values set in the <code>.env</code> file are shown locked and take precedence. Everything else can be changed here and applies to the next note, without a restart.')}</p>"]
+             f"<p class=mut>{_('Changes apply to the next note, without a restart. Values from the <code>.env</code> file are only the starting point: what you save here takes their place.')}</p>"]
 
         # Whisper
         t_ok = rt.transcriber() is not None
@@ -144,7 +143,7 @@ def make_settings_router(db, s, rt, worker) -> APIRouter:
         # Ollama
         l_ok = rt.summarizer() is not None
         model_now = form.get("ollama_model", rt.get("ollama_model"))
-        if models and not rt.locked("ollama_model"):
+        if models:
             opts = "".join(f"<option {'selected' if m == model_now else ''}>{esc(m)}</option>" for m in models)
             model_field = (f"<label>{_('Model')}<select class=wide name=ollama_model>"
                            f"<option value=''>{_('(choose)')}</option>{opts}</select></label>")
@@ -167,13 +166,11 @@ def make_settings_router(db, s, rt, worker) -> APIRouter:
         # General: time zone and languages
         langs = list(i18n.LANGS.items())
         tz_now = form.get("timezone", rt.timezone)
-        if rt.locked("timezone"):
-            tz_field = field("timezone", _("Time zone"))
-        else:
-            tzs = sorted(zoneinfo.available_timezones())
-            tz_field = (f"<label>{_('Time zone')}<select class=wide name=timezone>"
-                        + "".join(f"<option {'selected' if z == tz_now else ''}>{z}</option>" for z in tzs)
-                        + f"</select></label><p class=hint>{_('For dates on the dashboard, in Markdown files and on the recorders’ clock.')}</p>")
+        tzs = sorted(zoneinfo.available_timezones())
+        tz_field = (f"<label>{_('Time zone')}<select class=wide name=timezone>"
+                    + "".join(f"<option {'selected' if z == tz_now else ''}>{z}</option>" for z in tzs)
+                    + f"</select></label><p class=hint>{_('For dates on the dashboard, in Markdown files and on the recorders’ clock.')}</p>"
+                    + env_note("timezone"))
         b.append(
             f"<form method=post action='/settings/general'><fieldset><legend>{_('3. General')}</legend>"
             + tz_field
@@ -307,7 +304,7 @@ def make_settings_router(db, s, rt, worker) -> APIRouter:
         changes = {"timezone": timezone_} if timezone_ else {}
         for key, v in (("ui_language", ui_language), ("device_language", device_language),
                        ("summary_language", summary_language)):
-            if v is None or rt.locked(key):
+            if v is None:
                 continue
             if v not in allowed[key]:
                 return render(request, {"general": (False, _("Unknown language."))})

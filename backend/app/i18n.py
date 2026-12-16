@@ -139,17 +139,16 @@ PT: dict[str, str] = {
     "The passwords do not match.": "As passwords não coincidem.",
     "The password needs at least 8 characters.": "A password precisa de pelo menos 8 caracteres.",
     # --- settings: common
-    "Set in the environment ({var} in .env): change it there.":
-        "Definido no ambiente ({var} no .env): altera lá.",
+    "Initial value from .env ({var}); what you save here takes its place.":
+        "Valor inicial do .env ({var}); o que guardares aqui passa a valer.",
     "just now": "agora mesmo",
     "{n} min ago": "há {n} min",
     "{n} h ago": "há {n} h",
     "{n} days ago": "há {n} dias",
-    "Values set in the <code>.env</code> file are shown locked and take precedence. "
-    "Everything else can be changed here and applies to the next note, without a restart.":
-        "Valores definidos no ficheiro <code>.env</code> aparecem bloqueados e têm "
-        "prioridade. Tudo o resto pode ser mudado aqui e aplica-se à próxima nota, sem "
-        "reiniciar.",
+    "Changes apply to the next note, without a restart. Values from the <code>.env</code> "
+    "file are only the starting point: what you save here takes their place.":
+        "As mudanças aplicam-se à próxima nota, sem reiniciar. Os valores do ficheiro "
+        "<code>.env</code> são só o ponto de partida: o que guardares aqui passa a valer.",
     "Test connection": "Testar ligação",
     "Save": "Guardar",
     "Saved.": "Guardado.",

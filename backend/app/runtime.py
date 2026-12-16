@@ -1,8 +1,9 @@
 """Effective configuration, editable from the dashboard's settings page.
 
-Precedence for every value: an environment variable (e.g. from .env) wins and is shown
-as locked on the settings page; otherwise the value saved on the settings page; otherwise
-the default. A fresh install therefore needs no .env at all.
+Precedence for every value: what was saved on the settings page (an empty value saved
+there counts, e.g. no Ollama URL = summaries off); otherwise the environment variable
+(e.g. from .env), which is only the initial value; otherwise the default. So a fresh
+install needs no .env, and an install configured through .env stays editable.
 
 Secrets:
 - DEVICE_TOKEN: from the environment, or generated on first start and kept in the
@@ -104,12 +105,14 @@ class Runtime:
 
     # --- plain values --------------------------------------------------------------
 
-    def locked(self, key: str) -> bool:
-        return bool(os.environ.get(FIELDS[key][0]))
+    def from_env(self, key: str) -> bool:
+        """True while the value comes from the environment (nothing saved on the page)."""
+        return bool(os.environ.get(FIELDS[key][0])) and self.db.config_get(key) is None
 
     def get(self, key: str):
         env, default, typ = FIELDS[key]
-        raw = os.environ.get(env) or self.db.config_get(key)
+        saved = self.db.config_get(key)
+        raw = saved if saved is not None else os.environ.get(env)
         if raw in (None, ""):
             return default
         try:
@@ -118,18 +121,20 @@ class Runtime:
             return default
 
     def update(self, values: dict) -> list[str]:
-        """Saves the given values (locked ones are ignored). Returns the keys changed."""
+        """Saves the given values. Returns the keys whose effective value changed."""
         changed = []
         with self._lock:
             for k, v in values.items():
-                if k not in FIELDS or self.locked(k):
+                if k not in FIELDS:
                     continue
                 v = str(v).strip()
                 if FIELDS[k][2] is int and v:
                     int(v)  # raises ValueError for the caller to report
-                if (self.db.config_get(k) or "") != v:
+                before = self.get(k)
+                if self.db.config_get(k) != v:  # saved even when equal to .env: the page now owns it
                     self.db.config_set(k, v)
-                    changed.append(k)
+                    if self.get(k) != before:
+                        changed.append(k)
             if changed:
                 self.version += 1
                 self._cache.clear()

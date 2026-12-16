@@ -131,7 +131,7 @@ def test_settings_save_and_test_services(fresh, monkeypatch):
     assert "desconhecido" in r.text and rt.timezone == "America/Sao_Paulo"
 
 
-def test_environment_wins_and_locks(tmp_path, monkeypatch):
+def test_environment_is_only_the_initial_value(tmp_path, monkeypatch):
     for k in ENV_KEYS:
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
@@ -139,10 +139,18 @@ def test_environment_wins_and_locks(tmp_path, monkeypatch):
     monkeypatch.setenv("DASHBOARD_PASSWORD", "env-password")
     app = create_app(Settings(), start_worker=False)
     client, rt = TestClient(app, headers={"Accept-Language": "pt-PT"}), app.state.runtime
-    assert rt.setup_code is None and rt.locked("whisper_host")
-    assert rt.update({"whisper_host": "other"}) == [] and rt.get("whisper_host") == "from-env"
+    monkeypatch.setenv("OLLAMA_URL", "http://ollama-env:11434")
+    assert rt.setup_code is None and rt.from_env("whisper_host") and rt.get("whisper_host") == "from-env"
     page = client.get("/settings", auth=("x", "env-password")).text
-    assert "WHISPER_HOST no .env" in page and "DASHBOARD_PASSWORD no .env" in page
+    assert "Valor inicial do .env (WHISPER_HOST)" in page and "DASHBOARD_PASSWORD no .env" in page
+    assert "' disabled" not in page and "name=whisper_host value='from-env' " in page
+    # the page wins over .env, also with an empty value (summaries switched off)
+    assert rt.update({"whisper_host": "other"}) == ["whisper_host"] and rt.get("whisper_host") == "other"
+    assert not rt.from_env("whisper_host")
+    assert rt.update({"ollama_url": ""}) == ["ollama_url"] and rt.get("ollama_url") == ""
+    # saving the same value as .env pins it without counting as a change
+    assert rt.update({"whisper_port": "10300"}) == [] and rt.db.config_get("whisper_port") == "10300"
+    assert "Valor inicial do .env (WHISPER_HOST)" not in client.get("/settings", auth=("x", "env-password")).text
 
 
 def test_time_zone_for_the_device(fresh):
