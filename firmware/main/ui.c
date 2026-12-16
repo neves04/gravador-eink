@@ -310,11 +310,11 @@ void ui_render(screen_t screen)
     show(full);
 }
 
-void ui_sleep_screen(void)
+void ui_sleep_screen(const char *why)
 {
     gfx_clear(GFX_WHITE);
     top_bar("A dormir");
-    gfx_text_aligned(70, &font_medium, "A dormir", GFX_CENTER, GFX_BLACK);
+    gfx_text_aligned(70, &font_medium, why ? why : "A dormir", GFX_CENTER, GFX_BLACK);
     gfx_text_aligned(100, &font_small, "PWR acorda", GFX_CENTER, GFX_BLACK);
     int pend = recq_pending_count();
     if (pend) {

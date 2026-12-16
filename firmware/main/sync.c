@@ -54,6 +54,8 @@ bool sync_configured(void) { return netcfg_complete(&s_cfg); }
 const char *sync_last_error(void) { return (const char *)s_err; }
 int64_t sync_last_ok(void) { return s_last_ok; }
 int sync_uploading(void) { return s_left; }
+static volatile int s_runs;
+int sync_runs(void) { return s_runs; }
 
 static void set_state(sync_state_t st, const char *err)
 {
@@ -334,7 +336,9 @@ static void task(void *arg)
             wait = pdMS_TO_TICKS(IDLE_CHECK_S * 1000);
             continue;
         }
-        if (run(force)) {
+        bool done = run(force);
+        s_runs++;
+        if (done) {
             s_failures = 0;
             wait = pdMS_TO_TICKS(IDLE_CHECK_S * 1000);
             if (s_sent_last > 0) s_followups = TASKS_FOLLOWUPS;

@@ -22,3 +22,5 @@ extern app_state_t g_app;
 void console_start(void);
 void app_read_sensors(void);
 void app_i2c_scan(void);
+// Deep sleep now (as PWR 5 s); wake_in_s > 0 also wakes up by timer. Does not return.
+void app_sleep(int wake_in_s);

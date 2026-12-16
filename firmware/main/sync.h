@@ -29,7 +29,8 @@ bool sync_configured(void);
 // Short pt-PT text for the screen, e.g. "Sem Wi-Fi", or NULL.
 const char *sync_last_error(void);
 int64_t sync_last_ok(void);   // UTC epoch of the last successful contact, 0 if never
-int sync_uploading(void);     // notes left in the current run, 0 if not uploading
+int sync_uploading(void);
+int sync_runs(void);          // sync attempts finished since boot     // notes left in the current run, 0 if not uploading
 
 // Open tasks fetched from the server at the last sync, cached on flash so they
 // survive sleep and reboots. Lines of "text\towner\tdue". NULL if none fetched yet.

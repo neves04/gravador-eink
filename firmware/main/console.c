@@ -286,6 +286,20 @@ static int cmd_net(int argc, char **argv)
     return 0;
 }
 
+static int cmd_sleep(int argc, char **argv)
+{
+    if (recorder_state() != RECORDER_IDLE) {
+        printf("busy: stop first\n");
+        return 1;
+    }
+    int s = argc > 1 ? atoi(argv[1]) : 0;
+    printf("deep sleep%s (the console disconnects)\n", s > 0 ? ", timer wake-up" : "");
+    fflush(stdout);
+    vTaskDelay(pdMS_TO_TICKS(200));
+    app_sleep(s);
+    return 0;
+}
+
 static int cmd_portal(int argc, char **argv)
 {
     if (portal_active()) {
@@ -381,6 +395,7 @@ void console_start(void)
         { .command = "token", .help = "Set the device token: token <token>", .func = cmd_token },
         { .command = "net", .help = "Show network settings and sync state", .func = cmd_net },
         { .command = "sync", .help = "Sync now", .func = cmd_sync },
+        { .command = "sleep", .help = "Deep sleep now: sleep [wake_after_s]", .func = cmd_sleep },
         { .command = "portal", .help = "Open/close the setup portal (same as BOOT 5 s)", .func = cmd_portal },
         { .command = "reboot", .help = "Reboot the device", .func = cmd_reboot },
     };
