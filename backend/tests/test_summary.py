@@ -170,6 +170,9 @@ def test_resummarise_keeps_ticked_tasks(env):
     assert open_now == ["Rever textos"]
     md = next((app.state.settings.notes_dir).rglob("*.md")).read_text()
     assert "- [x] Preparar o site" in md
+    r = client.get("/notes/m5.md", auth=DASH)  # the note page's Markdown button
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
+    assert r.text == md
 
 
 def test_delete_removes_everything(env):

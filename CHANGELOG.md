@@ -22,6 +22,11 @@ All notable changes to this project. The format follows
   ffmpeg only reads local files of a fixed list of audio and video formats: playlists
   that could make it open other files or URLs are refused.
 
+### Fixed
+
+- The note page's *Markdown* button returned the note page instead of the file (the
+  `/notes/{id}.md` route was shadowed by `/notes/{id}`).
+
 ## [0.7.0] - 2026-12-16
 
 Phase 7: easy setup, OTA, power management.
