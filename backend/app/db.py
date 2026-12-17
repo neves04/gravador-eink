@@ -65,6 +65,8 @@ MIGRATIONS = {
     "md_path": "TEXT",         # Markdown export, relative to NOTES_DIR
     "source_name": "TEXT",     # file name, for notes uploaded on the dashboard
     "source_sha256": "TEXT",   # SHA-256 of that file, to spot the same file uploaded twice
+    "md_sha256": "TEXT",       # SHA-256 of the Markdown last written: a file that no longer
+                               # matches was edited elsewhere and is left alone
 }
 ACTIVE = {"queued": "transcribing", "transcribed": "summarizing"}
 

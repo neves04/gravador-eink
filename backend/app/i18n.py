@@ -345,6 +345,8 @@ PT: dict[str, str] = {
     "This file has no sound.": "Este ficheiro não tem som.",
     "The sound of this file could not be converted.": "Não foi possível converter o som deste ficheiro.",
     "Uploaded file": "Ficheiro carregado",
+    "The Markdown file was changed outside the dashboard, so it is no longer updated from here.":
+        "O ficheiro Markdown foi alterado fora do painel, por isso deixou de ser atualizado daqui.",
 }
 
 CATALOGS: dict[str, dict[str, str]] = {"en": {}, "pt": PT}

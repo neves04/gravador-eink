@@ -86,9 +86,13 @@ class Worker:
             return
         try:
             done = {t["text"] for t in self.db.tasks(open_only=False, rec_id=rec_id) if t["done"]}
-            rel = markdown.write(self.s.notes_dir, rec, self.rt.timezone, done, self.rt.summary_lang)
-            if rel != rec.get("md_path"):
-                self.db.update(rec_id, md_path=rel)
+            out = markdown.write(self.s.notes_dir, rec, self.rt.timezone, done, self.rt.summary_lang)
+            if out is None:
+                log.info("markdown of %s was edited elsewhere (%s): left as it is", rec_id, rec["md_path"])
+                return
+            rel, sha = out
+            if (rel, sha) != (rec.get("md_path"), rec.get("md_sha256")):
+                self.db.update(rec_id, md_path=rel, md_sha256=sha)
         except Exception as e:  # noqa: BLE001
             log.error("markdown export of %s failed: %s", rec_id, e)
 

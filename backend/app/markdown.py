@@ -1,6 +1,7 @@
 """Markdown export: one file per note under NOTES_DIR/YYYY/MM/, with YAML front matter,
 readable as-is and in Obsidian. The database stays the source of truth; files are
 rewritten whenever a note changes and removed when it is deleted."""
+import hashlib
 import json
 import os
 import re
@@ -123,25 +124,51 @@ def path_for(rec: dict, tz: str) -> str:
     return f"{when:%Y}/{when:%m}/{name}"
 
 
+def _inside(notes_dir: Path, rel: str) -> Path | None:
+    p = (notes_dir / rel).resolve()
+    return p if notes_dir.resolve() in p.parents else None
+
+
+def _sha(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def edited_elsewhere(notes_dir: Path, rel: str | None, sha: str | None) -> bool:
+    """True if the file written earlier was changed, moved or deleted by someone else
+    (an editor such as Obsidian, or a notes app reading the same folder). Files
+    written before the checksum was kept count as ours."""
+    if not rel or not sha:
+        return False
+    p = _inside(notes_dir, rel)
+    if p is None or not p.is_file():
+        return True
+    return _sha(p.read_bytes()) != sha
+
+
 def write(notes_dir: Path, rec: dict, tz: str, tasks_done: set[str] | None = None,
-          lang: str = "pt") -> str:
+          lang: str = "pt") -> tuple[str, str] | None:
     """Writes the file atomically; removes the previous file if the name changed.
-    Returns the new relative path."""
+    Returns the new relative path and the file's SHA-256, or None when the previous
+    file was edited elsewhere: from then on the file belongs to whoever edited it."""
+    old = rec.get("md_path")
+    if edited_elsewhere(notes_dir, old, rec.get("md_sha256")):
+        return None
     rel = path_for(rec, tz)
     dest = notes_dir / rel
     dest.parent.mkdir(parents=True, exist_ok=True)
+    data = render(rec, tz, tasks_done, lang).encode("utf-8")
     tmp = dest.with_suffix(".md.tmp")
-    tmp.write_text(render(rec, tz, tasks_done, lang), encoding="utf-8")
+    tmp.write_bytes(data)
     os.replace(tmp, dest)
-    old = rec.get("md_path")
     if old and old != rel:
         remove(notes_dir, old)
-    return rel
+    return rel, _sha(data)
 
 
-def remove(notes_dir: Path, rel: str | None):
-    if not rel:
+def remove(notes_dir: Path, rel: str | None, sha: str | None = None):
+    """Deletes a note's file, unless it was edited elsewhere (sha given and different)."""
+    if not rel or edited_elsewhere(notes_dir, rel, sha):
         return
-    p = (notes_dir / rel).resolve()
-    if notes_dir.resolve() in p.parents:
+    p = _inside(notes_dir, rel)
+    if p is not None:
         p.unlink(missing_ok=True)

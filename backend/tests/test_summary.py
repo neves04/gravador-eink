@@ -184,6 +184,48 @@ def test_delete_removes_everything(env):
     assert client.delete("/api/v1/recordings/m6", headers=AUTH).status_code == 404
 
 
+def test_markdown_edited_elsewhere_is_left_alone(env):
+    """A notes app or Obsidian reading the same folder owns a file once it edits it."""
+    client, app, fs, tmp = env
+    upload(client, "e1")
+    process(app)
+    md = next((tmp / "notes").rglob("*.md"))
+    md.write_text(md.read_text() + "\nMy own lines.\n")
+    assert client.post("/api/v1/recordings/e1/retry?stage=summary", headers=AUTH).status_code == 200
+    process(app)
+    assert len(fs.calls) == 2
+    assert md.read_text().endswith("My own lines.\n")  # not overwritten
+    assert "deixou de ser atualizado" in client.get("/notes/e1", auth=DASH).text
+    assert client.delete("/api/v1/recordings/e1", headers=AUTH).status_code == 204
+    assert md.exists()  # deleting the note keeps the edited file
+
+
+def test_markdown_moved_elsewhere_is_not_written_again(env):
+    client, app, _fs, tmp = env
+    upload(client, "e2")
+    process(app)
+    md = next((tmp / "notes").rglob("*.md"))
+    moved = tmp / "notes" / "Elsewhere" / md.name
+    moved.parent.mkdir()
+    md.rename(moved)
+    client.post("/api/v1/recordings/e2/retry?stage=summary", headers=AUTH)
+    process(app)
+    assert [p.name for p in (tmp / "notes").rglob("*.md")] == [md.name]  # no second copy
+    assert client.get("/notes/e2.md", auth=DASH).status_code == 404
+    assert "Markdown</button>" not in client.get("/notes/e2", auth=DASH).text
+
+
+def test_unedited_markdown_follows_the_note(env):
+    client, app, _fs, tmp = env
+    upload(client, "e3")
+    process(app)
+    t = client.get("/api/v1/tasks", headers=AUTH).json()[0]
+    client.post(f"/api/v1/tasks/{t['id']}/done", headers=AUTH)
+    assert "- [x] Preparar o site" in next((tmp / "notes").rglob("*.md")).read_text()
+    r = client.get("/notes/e3.md", auth=DASH)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
+
+
 # --- dashboard ------------------------------------------------------------------
 
 def test_dashboard_uses_its_own_password(env):

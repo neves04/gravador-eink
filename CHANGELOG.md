@@ -15,12 +15,20 @@ All notable changes to this project. The format follows
   (or its modification time), the same file uploaded twice opens the existing note, and
   the file name is shown on the note and given to the model as context.
 - `MAX_MEDIA_UPLOAD_MB` (default 4096) and `MEDIA_TIMEOUT_S` (default 1800).
+- Markdown files edited, moved or deleted outside the server (by Obsidian or a notes app
+  reading the same folder) are left alone: the server no longer overwrites or deletes
+  them. The note page says when its file was changed elsewhere.
 
 ### Changed
 
 - The backend image includes ffmpeg (from Debian), which makes it about 450 MB larger.
   ffmpeg only reads local files of a fixed list of audio and video formats: playlists
   that could make it open other files or URLs are refused.
+
+### Fixed
+
+- The note page's *Markdown* button returned the note page instead of the file (the
+  `/notes/{id}.md` route was shadowed by `/notes/{id}`).
 
 ## [0.7.0] - 2026-12-16
 

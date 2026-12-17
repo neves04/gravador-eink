@@ -31,7 +31,11 @@ It also writes every note as a Markdown file and serves a small web dashboard.
    retried after 1, 2, 5, 15, 30 minutes, then hourly. It is never dropped. Work
    interrupted by a restart is requeued on start-up. After 3 invalid Ollama answers the
    note is marked `error` (the transcript is kept; "Refazer resumo" tries again).
-5. The note is written to `NOTES_DIR/YYYY/MM/YYYY-MM-DD HHMM <title>.md`.
+5. The note is written to `NOTES_DIR/YYYY/MM/YYYY-MM-DD HHMM <title>.md`. `NOTES_DIR` can be
+   a folder that Obsidian or another notes app also reads (mount it into the container).
+   The server keeps the SHA-256 of each file it writes: once a file is edited, moved or
+   deleted there, the server leaves it alone (no overwrite on *Redo summary* or a ticked
+   task, no deletion with the note).
 
 States: `queued` → `transcribing` → `transcribed` → `summarizing` → `done`. Without
 `OLLAMA_URL`, notes stop at `transcribed`. `error` is only used for problems a retry

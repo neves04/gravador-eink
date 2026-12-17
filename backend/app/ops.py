@@ -38,6 +38,6 @@ class NoteOps:
             raise Busy()
         self.db.delete(rec_id)  # tasks go with it (ON DELETE CASCADE)
         (self.s.audio_dir / f"{rec_id}.wav").unlink(missing_ok=True)
-        markdown.remove(self.s.notes_dir, rec.get("md_path"))
+        markdown.remove(self.s.notes_dir, rec.get("md_path"), rec.get("md_sha256"))
         log.info("deleted %s", rec_id)
         return True
