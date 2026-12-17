@@ -254,6 +254,16 @@ tools/release.sh                                # dist/: full image (0x0) + OTA 
 Press PWR to wake from sleep. Never hold BOOT while plugging in USB: the chip enters
 download mode. PWR always records, also from the setup page (which then closes).
 
+### Notes from files
+
+The recorder is not the only way in. On the dashboard, *Upload* takes audio and video
+files: a voice message, a call or meeting recorded on the phone or computer, a video. The
+server keeps only the sound (converted with ffmpeg, which the Docker image includes) and
+the note goes through the same queue as a recording. Accepted: m4a, mp3, wav, ogg/opus,
+flac, aac, amr, wma, mp4, mov, mkv, webm, avi and 3gp, up to 4 GB per file
+(`MAX_MEDIA_UPLOAD_MB`). The note's date comes from the file's metadata or, failing that,
+its modification time; uploading the same file again opens the note it already made.
+
 ### Battery
 
 - After 10 idle minutes on battery the recorder goes to sleep (not while plugged into a

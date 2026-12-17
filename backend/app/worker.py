@@ -43,13 +43,16 @@ def note_context(rec: dict, tz: str, lang: str = "pt") -> str:
     """When and how long, so the model can resolve "tomorrow" or "on Friday"."""
     when = markdown.local_time(rec, tz)
     dur = round(rec.get("duration_s") or 0)
+    name = rec.get("source_name")
     if lang == "pt":
         day = WEEKDAYS["pt"][when.weekday()]
-        return (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
-                if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+        out = (f"Gravação de {day}, {when:%d/%m/%Y às %H:%M} ({dur // 60} min {dur % 60} s)."
+               if rec.get("recorded_at") else f"Gravação com {dur // 60} min {dur % 60} s.")
+        return out + (f" Som do ficheiro \"{name}\"." if name else "")
     day = WEEKDAYS["en"][when.weekday()]
-    return (f"Recorded on {day}, {when:%Y-%m-%d at %H:%M} ({dur // 60} min {dur % 60} s)."
-            if rec.get("recorded_at") else f"Recording of {dur // 60} min {dur % 60} s.")
+    out = (f"Recorded on {day}, {when:%Y-%m-%d at %H:%M} ({dur // 60} min {dur % 60} s)."
+           if rec.get("recorded_at") else f"Recording of {dur // 60} min {dur % 60} s.")
+    return out + (f' Sound from the file "{name}".' if name else "")
 
 
 class Worker:

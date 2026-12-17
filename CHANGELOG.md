@@ -6,6 +6,22 @@ All notable changes to this project. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- Notes from files: the dashboard's *Upload* page takes audio and video files (voice
+  messages, calls or meetings recorded on a phone or computer, videos). The server keeps
+  only the sound, converted with ffmpeg to the recorder's format, and the note goes
+  through the same Whisper and Ollama queue. The date comes from the file's metadata
+  (or its modification time), the same file uploaded twice opens the existing note, and
+  the file name is shown on the note and given to the model as context.
+- `MAX_MEDIA_UPLOAD_MB` (default 4096) and `MEDIA_TIMEOUT_S` (default 1800).
+
+### Changed
+
+- The backend image includes ffmpeg (from Debian), which makes it about 450 MB larger.
+  ffmpeg only reads local files of a fixed list of audio and video formats: playlists
+  that could make it open other files or URLs are refused.
+
 ## [0.7.0] - 2026-12-16
 
 Phase 7: easy setup, OTA, power management.

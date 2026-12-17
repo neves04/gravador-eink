@@ -63,6 +63,8 @@ MIGRATIONS = {
     "note_json": "TEXT",       # the validated Ollama result (llm.Note)
     "summarized_at": "INTEGER",
     "md_path": "TEXT",         # Markdown export, relative to NOTES_DIR
+    "source_name": "TEXT",     # file name, for notes uploaded on the dashboard
+    "source_sha256": "TEXT",   # SHA-256 of that file, to spot the same file uploaded twice
 }
 ACTIVE = {"queued": "transcribing", "transcribed": "summarizing"}
 
@@ -103,12 +105,18 @@ class DB:
         with self.conn() as c:
             c.execute(f"INSERT INTO recordings ({cols}) VALUES ({marks})", tuple(rec.values()))
 
+    def by_source(self, sha256: str):
+        with self.conn() as c:
+            r = c.execute("SELECT * FROM recordings WHERE source_sha256 = ? LIMIT 1", (sha256,)).fetchone()
+        return dict(r) if r else None
+
     def list(self, limit: int = 100, offset: int = 0, q: str = "", kind: str = "", tag: str = ""):
         where, args = [], []
         if q:
             like = f"%{q}%"
-            where.append("(title LIKE ? OR transcript LIKE ? OR note_json LIKE ? OR id LIKE ?)")
-            args += [like, like, like, like]
+            where.append("(title LIKE ? OR transcript LIKE ? OR note_json LIKE ? OR id LIKE ? "
+                         "OR source_name LIKE ?)")
+            args += [like, like, like, like, like]
         if kind:
             where.append("kind = ?")
             args.append(kind)

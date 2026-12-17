@@ -8,7 +8,7 @@ from app import i18n, layout, markdown
 
 APP = Path(__file__).resolve().parent.parent / "app"
 # Calls whose first string argument is a message id translated later with _().
-INDIRECT_CALLS = {"BadImage", "setup_form", "ValueError"}
+INDIRECT_CALLS = {"BadImage", "setup_form", "ValueError", "MediaError", "fail"}
 
 
 def _first_str(call: ast.Call, skip_request: bool) -> str | None:
@@ -35,7 +35,7 @@ def msgids() -> set[str]:
             if name == "_":
                 s = _first_str(node, False)
             elif name in INDIRECT_CALLS:
-                s = _first_str(node, name == "setup_form")
+                s = _first_str(node, name in ("setup_form", "fail"))  # fail(status, msg)
                 if name == "ValueError" and path.name != "runtime.py":
                     s = None
             else:
