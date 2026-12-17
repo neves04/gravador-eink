@@ -104,6 +104,17 @@ def make_router(db: DB, s, rt, worker, ops: NoteOps) -> APIRouter:
         body += tasks_list(_, rows, True) if rows else f"<p class=mut>{_('No open tasks.')}</p>"
         return page(request, _("Tasks"), body, "tasks")
 
+    # Before /notes/{rec_id}, which would otherwise take "<id>.md" as a note id.
+    @r.get("/notes/{rec_id}.md")
+    def note_md(request: Request, rec_id: str):
+        if (resp := auth.guard_page(request)) is not None:
+            return resp
+        rec = db.get(rec_id)
+        if not rec or not rec.get("md_path"):
+            return PlainTextResponse("not found", status_code=404)
+        p = s.notes_dir / rec["md_path"]
+        return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=p.name)
+
     @r.get("/notes/{rec_id}", response_class=HTMLResponse)
     def note_page(request: Request, rec_id: str):
         if (resp := auth.guard_page(request)) is not None:
@@ -179,16 +190,6 @@ def make_router(db: DB, s, rt, worker, ops: NoteOps) -> APIRouter:
         if not db.get(rec_id):
             return PlainTextResponse("not found", status_code=404)
         return FileResponse(s.audio_dir / f"{rec_id}.wav", media_type="audio/wav")
-
-    @r.get("/notes/{rec_id}.md")
-    def note_md(request: Request, rec_id: str):
-        if (resp := auth.guard_page(request)) is not None:
-            return resp
-        rec = db.get(rec_id)
-        if not rec or not rec.get("md_path"):
-            return PlainTextResponse("not found", status_code=404)
-        p = s.notes_dir / rec["md_path"]
-        return FileResponse(p, media_type="text/markdown; charset=utf-8", filename=p.name)
 
     @r.post("/notes/{rec_id}/redo")
     def redo(request: Request, rec_id: str, stage: str = Form(...)):
